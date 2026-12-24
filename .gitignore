@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.*_cache/
+node_modules/
+dist/
+.env
+.env.*
+coverage/
+test-results/
