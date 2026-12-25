@@ -23,6 +23,7 @@ test("offline map and keyboard directory share every drill location", async ({
   page,
 }) => {
   const external: string[] = [];
+  await page.route("**/v1/access", (route) => route.fulfill({ status: 503 }));
   page.on("request", (req) => {
     if (
       /^https?:/.test(req.url()) &&
@@ -80,4 +81,134 @@ test("authentication and server errors allow retry", async ({ page }) => {
   status = 503;
   await page.getByRole("button", { name: "Open console" }).click();
   await expect(page.getByRole("alert")).toContainText("Unable to load");
+});
+
+test("radar layer shows available cells and distinguishes warnings from road closures", async ({
+  page,
+}) => {
+  await page.route("**/v1/district", (r) =>
+    r.fulfill({
+      json: {
+        ...district,
+        statuses: { short: "review", detour: "closed", rim: "verified" },
+      },
+    }),
+  );
+  await page.route("**/v1/access", (r) =>
+    r.fulfill({
+      json: {
+        version: district.version,
+        paths: {
+          short: [
+            [76.41, 9.43],
+            [76.45, 9.43],
+          ],
+        },
+        layer: {
+          captured_at: "2018-08-21T00:00:00Z",
+          available_at: district.clock,
+          source: "Synthetic radar",
+          cells: [
+            {
+              class: 1,
+              geometry: {
+                type: "Polygon",
+                coordinates: [
+                  [
+                    [76.41, 9.42],
+                    [76.44, 9.42],
+                    [76.44, 9.44],
+                    [76.41, 9.44],
+                    [76.41, 9.42],
+                  ],
+                ],
+              },
+            },
+          ],
+          signals: [{ edge: "short", reason: "candidate water" }],
+        },
+      },
+    }),
+  );
+  await open(page);
+  await expect(page.getByRole("region", { name: "Study map" })).toHaveAttribute(
+    "data-ready",
+    "true",
+    { timeout: 20000 },
+  );
+  await expect(page.getByText(/Synthetic radar/)).toBeVisible();
+  await expect(page.getByText(/Missing coverage/)).toBeVisible();
+  await page.getByText("Road status and radar observations").click();
+  await expect(
+    page.getByText("short · review · candidate water"),
+  ).toBeVisible();
+  await expect(page.getByText(/detour · closed/)).toBeVisible();
+  await expect(page.getByText(/rim · unknown/)).toBeVisible();
+});
+test("future radar remains hidden", async ({ page }) => {
+  await page.route("**/v1/district", (r) => r.fulfill({ json: district }));
+  await page.route("**/v1/access", (r) =>
+    r.fulfill({
+      json: {
+        version: district.version,
+        paths: {},
+        layer: { available_at: "2018-08-22T00:00:00Z", source: "Future radar" },
+      },
+    }),
+  );
+  await open(page);
+  await expect(
+    page.getByText("No radar available at this exercise time."),
+  ).toBeVisible();
+  await expect(page.getByText(/Future radar/)).toHaveCount(0);
+});
+
+test("accessibility history follows the selected replay revision", async ({
+  page,
+}) => {
+  await page.route("**/v1/district", (route) =>
+    route.fulfill({ json: { ...district, version: 2 } }),
+  );
+  await page.route("**/v1/fleet", (route) =>
+    route.fulfill({ json: { version: 2, assignments: [], unallocated: {} } }),
+  );
+  await page.route("**/v1/access", (route) =>
+    route.fulfill({
+      json: { version: 2, access: {}, inspections: [], layer: null },
+    }),
+  );
+  await page.route("**/v1/replay?version=1", (route) =>
+    route.fulfill({ json: { ...district, deliveries: {} } }),
+  );
+  await page.route("**/v1/replay/access?version=*", (route) => {
+    const version = Number(
+      new URL(route.request().url()).searchParams.get("version"),
+    );
+    const rows = Array.from({ length: version }, (_, i) => ({
+      version: i + 1,
+      clock: district.clock,
+      from_depot: i ? 0 : 180,
+      to_depot: 0,
+      from_hospital: 0,
+      to_hospital: 180,
+      received: 0,
+      water_kits: 120,
+      layer_available: i > 0,
+    }));
+    return route.fulfill({ json: { simulated: true, version, history: rows } });
+  });
+  await open(page);
+  await page.getByRole("button", { name: "Analysis", exact: true }).click();
+  const table = page.getByRole("table", {
+    name: "Simulated accessibility history",
+  });
+  await expect(table.locator("tbody tr")).toHaveCount(2);
+  await expect(
+    table.getByRole("cell", { name: "Available", exact: true }),
+  ).toHaveCount(1);
+  await page.getByRole("button", { name: "View revision" }).click();
+  await expect(table.locator("tbody tr")).toHaveCount(1);
+  await expect(
+    table.getByRole("cell", { name: "Unavailable", exact: true }),
+  ).toHaveCount(1);
 });

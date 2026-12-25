@@ -335,3 +335,11 @@ select {
     grid-template-columns: 1fr;
   }
 }
+
+.history-scroll {
+  overflow-x: auto;
+}
+
+.history-scroll table {
+  min-width: 58rem;
+}

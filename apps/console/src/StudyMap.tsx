@@ -7,27 +7,89 @@ import {
   setWorkerUrl,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
-import type { District } from "./district";
+import { api, type District } from "./district";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 
 setWorkerUrl(workerUrl);
 
+type Overlay = {
+  version: number;
+  paths: Record<string, number[][]>;
+  layer: null | {
+    source: string;
+    captured_at: string;
+    available_at: string;
+    cells: {
+      geometry: { type: "Polygon"; coordinates: number[][][] };
+      class: number;
+    }[];
+    signals: { edge: string; reason: string }[];
+  };
+};
+const roads = {
+  verified: "#116255",
+  review: "#ae5700",
+  closed: "#b51f42",
+  unknown: "#566477",
+};
+const water = {
+  "Candidate water": "#45b6ec",
+  "Prior water": "#1762ac",
+  "Missing coverage": "#917c9f",
+};
+
 type Props = {
+  token: string;
   district: District;
   selected: string;
   select: (id: string) => void;
 };
 
-export default function StudyMap({ district, selected, select }: Props) {
+export default function StudyMap({ district, selected, select, token }: Props) {
+  const [overlay, setOverlay] = useState<Overlay | null>();
+  useEffect(() => {
+    let live = true;
+    api<Overlay>(token, "access")
+      .then((result) => {
+        if (live)
+          setOverlay(result.version === district.version ? result : null);
+      })
+      .catch(() => {
+        if (live) setOverlay(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [token, district.version]);
+  const current = overlay?.version === district.version ? overlay : null;
+  const layer =
+    current?.layer &&
+    Date.parse(current.layer.available_at) <= Date.parse(district.clock)
+      ? current.layer
+      : null;
+  const status = (id: string, boundary: boolean) => {
+    const value = district.statuses?.[id];
+    return value === "closed"
+      ? "closed"
+      : boundary
+        ? "unknown"
+        : value === "verified" || value === "review"
+          ? value
+          : "unknown";
+  };
   const host = useRef<HTMLDivElement>(null);
   const markers = useRef(new Map<string, Marker>());
   const [failed, setFailed] = useState(false);
   useEffect(() => {
+    if (overlay === undefined) return;
     const locations = new Map(
       district.locations.map((p) => [p.id, [p.lon, p.lat] as [number, number]]),
     );
     const bounds = new LngLatBounds();
     locations.forEach((point) => bounds.extend(point));
+    for (const cell of layer?.cells ?? [])
+      for (const ring of cell.geometry.coordinates)
+        for (const [lon, lat] of ring) bounds.extend([lon, lat]);
     let map: LibreMap;
     try {
       map = new LibreMap({
@@ -40,6 +102,17 @@ export default function StudyMap({ district, selected, select }: Props) {
         style: {
           version: 8,
           sources: {
+            radar: {
+              type: "geojson",
+              data: {
+                type: "FeatureCollection",
+                features: (layer?.cells ?? []).map((cell) => ({
+                  type: "Feature",
+                  geometry: cell.geometry,
+                  properties: { kind: cell.class },
+                })),
+              },
+            },
             roads: {
               type: "geojson",
               data: {
@@ -61,9 +134,13 @@ export default function StudyMap({ district, selected, select }: Props) {
                     type: "Feature",
                     geometry: {
                       type: "LineString",
-                      coordinates: [start, ...via, end],
+                      coordinates: current?.paths?.[edge.id] ?? [
+                        start,
+                        ...via,
+                        end,
+                      ],
                     },
-                    properties: {},
+                    properties: { status: status(edge.id, edge.boundary) },
                   };
                 }),
               },
@@ -76,6 +153,23 @@ export default function StudyMap({ district, selected, select }: Props) {
               paint: { "background-color": "#e1ece7" },
             },
             {
+              id: "observations",
+              type: "fill",
+              source: "radar",
+              paint: {
+                "fill-color": [
+                  "match",
+                  ["get", "kind"],
+                  1,
+                  water["Candidate water"],
+                  2,
+                  water["Prior water"],
+                  water["Missing coverage"],
+                ],
+                "fill-opacity": 0.68,
+              },
+            },
+            {
               id: "casing",
               type: "line",
               source: "roads",
@@ -85,7 +179,20 @@ export default function StudyMap({ district, selected, select }: Props) {
               id: "links",
               type: "line",
               source: "roads",
-              paint: { "line-color": "#59818d", "line-width": 3 },
+              paint: {
+                "line-color": [
+                  "match",
+                  ["get", "status"],
+                  "verified",
+                  roads.verified,
+                  "closed",
+                  roads.closed,
+                  "review",
+                  roads.review,
+                  roads.unknown,
+                ],
+                "line-width": 4,
+              },
             },
           ],
         },
@@ -116,12 +223,12 @@ export default function StudyMap({ district, selected, select }: Props) {
       pins.clear();
       map.remove();
     };
-  }, [district, select]);
+  }, [district, select, overlay]);
   useEffect(() => {
     markers.current.forEach((pin, id) =>
       pin.getElement().setAttribute("aria-pressed", String(id === selected)),
     );
-  }, [selected, district]);
+  }, [selected, district, overlay]);
   return (
     <>
       <div
@@ -131,6 +238,51 @@ export default function StudyMap({ district, selected, select }: Props) {
         role="region"
         aria-label="Study map"
       />
+      <div className="current">
+        <div
+          aria-label="Map key"
+          role="group"
+          style={{ display: "flex", flexWrap: "wrap", gap: "6px 16px" }}
+        >
+          {Object.entries({ ...roads, ...(layer ? water : {}) }).map(
+            ([name, color]) => (
+              <span key={name}>
+                <span aria-hidden style={{ color }}>
+                  ■{" "}
+                </span>
+                {name}
+              </span>
+            ),
+          )}
+        </div>
+        {layer ? (
+          <p>
+            {layer.source} · Observed {layer.captured_at} · Available{" "}
+            {layer.available_at}
+          </p>
+        ) : (
+          <p>
+            {overlay === undefined
+              ? "Loading radar…"
+              : current
+                ? "No radar available at this exercise time."
+                : "Radar unavailable for this revision."}
+          </p>
+        )}
+        <details>
+          <summary>Road status and radar observations</summary>
+          <ul>
+            {district.edges.map((e) => (
+              <li key={e.id}>
+                {e.id} · {status(e.id, e.boundary)}
+                {e.boundary ? " (boundary)" : ""} ·{" "}
+                {layer?.signals.find((s) => s.edge === e.id)?.reason ??
+                  (layer ? "No radar signal" : "Radar unavailable")}
+              </li>
+            ))}
+          </ul>
+        </details>
+      </div>
       {failed && (
         <p role="status">Map unavailable. Use the location directory.</p>
       )}

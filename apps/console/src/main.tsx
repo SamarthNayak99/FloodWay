@@ -7,7 +7,13 @@ import AnalysisView from "./AnalysisView";
 
 const StudyMap = lazy(() => import("./StudyMap"));
 
-function DistrictView({ district }: { district: District }) {
+function DistrictView({
+  district,
+  token,
+}: {
+  district: District;
+  token: string;
+}) {
   const [selected, select] = useState(district.locations[0]?.id);
   const place = district.locations.find((p) => p.id === selected);
   return (
@@ -50,6 +56,7 @@ function DistrictView({ district }: { district: District }) {
             </h2>
             <Suspense fallback={<p>Preparing map…</p>}>
               <StudyMap
+                token={token}
                 district={district}
                 selected={selected}
                 select={select}
@@ -211,7 +218,7 @@ function App() {
                 }
               />
             ) : (
-              <DistrictView district={session.district} />
+              <DistrictView token={session.token} district={session.district} />
             )}
           </>
         ) : (

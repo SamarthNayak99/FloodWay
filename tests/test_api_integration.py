@@ -225,6 +225,19 @@ def exercise(client, monkeypatch):
     assert client.get("/v1/replay?version=2").json()["statuses"]["short"] == "verified"
     assert client.get("/v1/replay?version=3").json()["statuses"]["short"] == "review"
     assert client.get(f"/v1/replay?version={version}").json() == expired
+    path = "/v1/replay/access"
+    assert client.get(path, headers=headers["driver"]).status_code == 403
+    assert client.get(path + "?limit=101").status_code == 422
+    early = client.get(path + "?version=4&limit=2", headers=headers["analyst"]).json()
+    assert early == client.get(path + "?version=4&limit=2").json()
+    assert [row["version"] for row in early["history"]] == [3, 4]
+    assert [row["from_depot"] for row in early["history"]] == [180, 0]
+    assert not any(row["layer_available"] for row in early["history"])
+    latest = client.get(path + "?limit=2").json()
+    assert latest["version"] == version
+    assert [row["layer_available"] for row in latest["history"]] == [False, True]
+    assert latest["history"][-1]["water_kits"] == 10
+    assert latest["history"][-1]["received"] == 1
     assert client.get("/v1/district").json() == expired
 
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type District } from "./district";
+import AccessHistory, { type History } from "./AccessHistory";
 
 type Access = {
   version: number;
@@ -29,6 +30,7 @@ export default function AnalysisView({
   const [access, setAccess] = useState<Access>();
   const [fleet, setFleet] = useState<Fleet>();
   const [replay, setReplay] = useState<District>();
+  const [history, setHistory] = useState<History>();
   const [error, setError] = useState("");
   const replayRequest = useRef(0);
   useEffect(() => {
@@ -63,7 +65,11 @@ export default function AnalysisView({
     <section className="info">
       <h1>Access and fleet analysis</h1>
       <button
-        disabled={!access}
+        disabled={
+          !access ||
+          (fleet !== undefined &&
+            history?.version !== (replay?.version ?? district.version))
+        }
         onClick={() => {
           const url = URL.createObjectURL(
             new Blob(
@@ -71,10 +77,13 @@ export default function AnalysisView({
                 JSON.stringify(
                   {
                     simulated: true,
-                    revision: district.version,
-                    clock: district.clock,
-                    access,
-                    fleet,
+                    current: {
+                      revision: district.version,
+                      clock: district.clock,
+                      access,
+                      fleet,
+                    },
+                    history,
                     replay: replay && {
                       revision: replay.version,
                       clock: replay.clock,
@@ -98,7 +107,7 @@ export default function AnalysisView({
         Export exercise report
       </button>
       {error && <p role="alert">{error}</p>}
-      <h2>Road observations</h2>
+      <h2>Current road observations</h2>
       {access?.layer ? (
         <>
           <p>
@@ -116,7 +125,7 @@ export default function AnalysisView({
       ) : (
         <p>Radar layer unavailable at this exercise time.</p>
       )}
-      <h2>Directed access</h2>
+      <h2>Current directed access</h2>
       <ul>
         {Object.entries(access?.access ?? {}).map(([key, value]) => (
           <li key={key}>
@@ -124,7 +133,7 @@ export default function AnalysisView({
           </li>
         ))}
       </ul>
-      <h2>Inspection queue</h2>
+      <h2>Current inspection queue</h2>
       <ul>
         {access?.inspections.map((item) => (
           <li key={item.edge}>
@@ -135,7 +144,7 @@ export default function AnalysisView({
       </ul>
       {fleet && (
         <>
-          <h2>Fleet proposals</h2>
+          <h2>Current fleet proposals</h2>
           <p>
             {fleet.status} · {district.inventory.water_kits} kits in stock
           </p>
@@ -190,6 +199,12 @@ export default function AnalysisView({
             </label>
             <button>View revision</button>
           </form>
+          <AccessHistory
+            key={replay?.version ?? district.version}
+            token={token}
+            version={replay?.version ?? district.version}
+            onHistory={setHistory}
+          />
           {replay && (
             <p>
               Simulated revision {replay.version} · {replay.clock} ·{" "}

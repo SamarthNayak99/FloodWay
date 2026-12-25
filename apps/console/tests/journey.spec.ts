@@ -68,6 +68,19 @@ test("mid-trip closure at " + position, async ({ page, request }) => {
   });
   expect(screen.status()).toBe(200);
   await signIn("coordinator");
+  await button("Analysis").click();
+  const history = page.getByRole("table", {
+    name: "Simulated accessibility history",
+  });
+  await expect(
+    history.getByRole("cell", { name: "Available", exact: true }).last(),
+  ).toBeVisible();
+  await button("View revision").click();
+  await expect(history.locator("tbody tr")).toHaveCount(1);
+  await expect(
+    history.getByRole("cell", { name: "Unavailable", exact: true }),
+  ).toBeVisible();
+  await button("Request desk").click();
   await state("held");
   await expect(page.getByText("34 min", { exact: true })).toBeVisible();
   await road("authority", "close", "detour");

@@ -1,6 +1,88 @@
 {
   "components": {
     "schemas": {
+      "AccessHistory": {
+        "additionalProperties": false,
+        "properties": {
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/AccessPoint"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "simulated": {
+            "const": true,
+            "default": true,
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "history"
+        ],
+        "title": "AccessHistory",
+        "type": "object"
+      },
+      "AccessPoint": {
+        "additionalProperties": false,
+        "properties": {
+          "clock": {
+            "title": "Clock",
+            "type": "string"
+          },
+          "from_depot": {
+            "title": "From Depot",
+            "type": "integer"
+          },
+          "from_hospital": {
+            "title": "From Hospital",
+            "type": "integer"
+          },
+          "layer_available": {
+            "title": "Layer Available",
+            "type": "boolean"
+          },
+          "received": {
+            "title": "Received",
+            "type": "integer"
+          },
+          "to_depot": {
+            "title": "To Depot",
+            "type": "integer"
+          },
+          "to_hospital": {
+            "title": "To Hospital",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "water_kits": {
+            "title": "Water Kits",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "clock",
+          "from_depot",
+          "to_depot",
+          "from_hospital",
+          "to_hospital",
+          "received",
+          "water_kits",
+          "layer_available"
+        ],
+        "title": "AccessPoint",
+        "type": "object"
+      },
       "Advance": {
         "additionalProperties": false,
         "properties": {
@@ -1757,6 +1839,122 @@
           }
         ],
         "summary": "Replay"
+      }
+    },
+    "/v1/replay/access": {
+      "get": {
+        "description": "Return directed population counts as known at each recorded revision.",
+        "operationId": "access_history_v1_replay_access_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Access History"
       }
     },
     "/v1/routes": {
