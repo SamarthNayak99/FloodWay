@@ -6,16 +6,25 @@ test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 test -c /dev/kvm
 sudo chgrp "$(id -gn)" /dev/kvm
 sudo chmod g+rw /dev/kvm
+# The SDK links PulseAudio even with -no-audio. Headless graphics use EGL/GL.
+sudo apt-get update -qq
+sudo apt-get install -y --no-install-recommends libpulse0 libasound2t64 libegl1 libgl1 libx11-6
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 image="system-images;android-35;google_apis;x86_64"
 sdkmanager "platform-tools" "emulator" "$image" "platforms;android-36" "build-tools;36.0.0"
+# Report only unresolved library names. The SDK launcher supplies its own Qt paths.
+sdk_lib="$ANDROID_HOME/emulator/lib64"
+qemu="$ANDROID_HOME/emulator/qemu/linux-x86_64/qemu-system-x86_64"
+test -x "$qemu"
+LD_LIBRARY_PATH="$sdk_lib:$sdk_lib/qt/lib:$sdk_lib/gles_swiftshader" ldd "$qemu" |
+  awk '$2 == "=>" && $3 == "not" && $4 == "found" { print "Unresolved emulator library:", $1 }'
+emulator -version
 emulator -accel-check
 export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
 mkdir -p "$ANDROID_AVD_HOME"
 avdmanager create avd --name field_test --package "$image" --device pixel_6 <<<no
 
 echo "Starting Android emulator with KVM and software graphics"
-emulator -version
 df -h "$ANDROID_AVD_HOME"
 adb start-server
 export ANDROID_SERIAL=emulator-5554
