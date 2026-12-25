@@ -206,6 +206,28 @@ export default function StudyMap({ district, selected, select, token }: Props) {
     map.addControl(new NavigationControl({ showCompass: false }));
     const pins = markers.current;
     district.locations.forEach((p, i) => {
+      const trucks = district.vehicles.filter((v) => v.location === p.id);
+      if (trucks.length) {
+        const badge = document.createElement("button");
+        badge.type = "button";
+        const names = trucks.map((v) => v.id).join(", ");
+        badge.textContent =
+          trucks.length === 1 ? names : trucks.length + " trucks";
+        badge.title = names + " at " + p.name;
+        badge.setAttribute("aria-label", badge.title);
+        badge.onclick = () => select(p.id);
+        Object.assign(badge.style, {
+          fontSize: "12px",
+          padding: "3px 7px",
+          background: "#553c86",
+          border: "1px solid white",
+          color: "white",
+          whiteSpace: "nowrap",
+        });
+        new Marker({ element: badge, anchor: "bottom", offset: [0, -18] })
+          .setLngLat(locations.get(p.id)!)
+          .addTo(map);
+      }
       const button = document.createElement("button");
       button.type = "button";
       button.className = "pin";
@@ -271,6 +293,19 @@ export default function StudyMap({ district, selected, select, token }: Props) {
                 : "Radar unavailable for this revision."}
           </p>
         )}
+        <strong>
+          Last reported fleet positions · revision {district.version}
+        </strong>
+        <ul aria-label="Fleet positions">
+          {district.vehicles.map((v) => (
+            <li key={v.id}>
+              {v.id} ·{" "}
+              {district.locations.find((p) => p.id === v.location)?.name ??
+                "Position unknown"}{" "}
+              · Capacity {v.capacity} kits
+            </li>
+          ))}
+        </ul>
         <details>
           <summary>Road status and radar observations</summary>
           <ul>

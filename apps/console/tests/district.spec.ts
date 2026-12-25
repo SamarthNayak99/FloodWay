@@ -213,3 +213,29 @@ test("accessibility history follows the selected replay revision", async ({
     table.getByRole("cell", { name: "Unavailable", exact: true }),
   ).toHaveCount(1);
 });
+
+test("fleet badges and accessible positions follow the assigned truck", async ({
+  page,
+}) => {
+  await page.route("**/v1/access", (route) => route.fulfill({ status: 503 }));
+  await page.route("**/v1/district", (route) =>
+    route.fulfill({
+      json: {
+        ...district,
+        vehicles: [
+          { ...district.vehicles[0], location: "fork" },
+          district.vehicles[1],
+        ],
+      },
+    }),
+  );
+  await open(page);
+  const positions = page.getByRole("list", { name: "Fleet positions" });
+  await expect(positions).toContainText("truck-1 · Canal fork");
+  await expect(positions).toContainText("truck-2 · West store");
+  const badge = page.getByRole("button", { name: "truck-1 at Canal fork" });
+  await badge.click();
+  await expect(
+    page.getByRole("button", { name: "Locate Canal fork" }),
+  ).toHaveAttribute("aria-pressed", "true");
+});
