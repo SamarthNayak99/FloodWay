@@ -101,22 +101,28 @@ function Field({
   const [gps, setGps] = useState(false);
   const [kits, setKits] = useState<Record<string, string>>({});
   async function send(path: string, body?: object, image?: Blob) {
-    const response = await fetch(endpoint + "/v1/" + path, {
-      method: body || image ? "POST" : "GET",
-      headers: {
-        Authorization: "Bearer " + token,
-        "Content-Type": image ? "image/jpeg" : "application/json",
-      },
-      body: image ?? (body ? JSON.stringify(body) : undefined),
-      signal: AbortSignal.timeout(15000),
-      redirect: "error",
-    });
-    if (response.status === 401 || response.status === 403) {
-      setData(undefined);
-      queue.invalidate();
-      throw Error("Access denied. Check the assigned driver token.");
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch(endpoint + "/v1/" + path, {
+        method: body || image ? "POST" : "GET",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": image ? "image/jpeg" : "application/json",
+        },
+        body: image ?? (body ? JSON.stringify(body) : undefined),
+        signal: controller.signal,
+        redirect: "error",
+      });
+      if (response.status === 401 || response.status === 403) {
+        setData(undefined);
+        queue.invalidate();
+        throw Error("Access denied. Check the assigned driver token.");
+      }
+      return response;
+    } finally {
+      clearTimeout(timeout);
     }
-    return response;
   }
   async function refresh() {
     const role = await send("me");

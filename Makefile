@@ -12,6 +12,8 @@ doctor:
 	df -h .
 	python -c 'import fastapi, rasterio, psycopg, os; print("Database URL configured:", bool(os.getenv("DATABASE_URL")))'
 check:
+	uv lock --check
+	mypy --explicit-package-bases --follow-imports=silent infra/evaluation.py infra/recovery.py apps/api/auth.py
 	ruff format --check .
 	ruff check .
 	python -m pytest -q
@@ -38,7 +40,7 @@ recovery:
 	python -m infra.recovery
 release-check:
 	$(MAKE) setup doctor frontend check integration e2e field-test recovery
-	@test -s "$$FLOODWAY_EVALUATION" || { echo 'Independent held-out evaluation evidence is required'; exit 1; }
+	python -m infra.evaluation "$$FLOODWAY_EVALUATION"
 
 .PHONY: evaluate replay
 evaluate:

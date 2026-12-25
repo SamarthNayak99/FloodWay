@@ -59,3 +59,36 @@ def test_no_return_from_one_way_branch():
         run(snapshot, driver, "receipt", kits=80, **request)
     assert snapshot["reservations"]["request-1"]["kits"] == 80
     assert snapshot["inventory"]["water_kits"] == 120
+
+
+@pytest.mark.parametrize("action", ["approve", "depart"])
+@pytest.mark.parametrize(
+    "change", ["unavailable", "restriction", "boundary", "travel_time", "stock"]
+)
+def test_changed_trip_requires_replanning(action, change):
+    data = district()
+    initialize(data)
+    request = {"request_id": "request-1"}
+    run(data, Role.COORDINATOR, "plan", truck_id="truck-1", **request)
+    if action == "depart":
+        run(data, Role.COORDINATOR, "approve", **request)
+    edge = next(e for e in data["edges"] if e["id"] == "short")
+    if change == "unavailable":
+        data["vehicles"][0]["available"] = False
+    elif change == "restriction":
+        edge["restrictions"].append("no-truck")
+    elif change == "boundary":
+        edge["boundary"] = True
+    elif change == "travel_time":
+        edge["minutes"] += 1
+    else:
+        data["reservations"]["other"] = {"truck_id": "truck-2", "kits": 50}
+    before = deepcopy(data)
+    with pytest.raises(ValueError):
+        run(
+            data,
+            Role.DRIVER if action == "depart" else Role.COORDINATOR,
+            action,
+            **request,
+        )
+    assert data == before

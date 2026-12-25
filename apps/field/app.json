@@ -19,6 +19,6 @@
       ],
       "expo-sqlite"
     ],
-    "android": { "allowBackup": false }
+    "android": { "allowBackup": false, "package": "org.floodway.field" }
   }
 }

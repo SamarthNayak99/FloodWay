@@ -18,7 +18,8 @@ from data.district import district
 @pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="requires disposable PostGIS"
 )
-def test_postgis_lifecycle(monkeypatch):
+@pytest.mark.parametrize("scenario", ["delivery", "radar"])
+def test_postgis_lifecycle(monkeypatch, scenario):
     monkeypatch.setenv("DATABASE_URL", os.environ["TEST_DATABASE_URL"])
     engine.cache_clear()
     database = engine()
@@ -63,6 +64,9 @@ def test_postgis_lifecycle(monkeypatch):
         assert len(events) == 1
         assert events[0]["reason"] == "seed"
         assert token not in json.dumps(events)
+        if scenario == "radar":
+            radar_journey(client, monkeypatch)
+            return
         exercise(client, monkeypatch)
         from apps.api.timeline import reconstruct
 
@@ -262,3 +266,71 @@ def photo_checks(client, headers):
     assert client.get(path, headers=headers["analyst"]).status_code == 403
     saved = client.get(path)
     assert saved.status_code == 200 and b"tracking-id" not in saved.content
+
+
+def radar_journey(client, monkeypatch):
+    from datetime import datetime
+
+    from apps.api.domain import Role
+
+    tokens = {role: token_urlsafe(32) for role in Role}
+    monkeypatch.setenv("FLOODWAY_TOKENS", json.dumps(tokens))
+    headers = {
+        role: {"Authorization": f"Bearer {token}"} for role, token in tokens.items()
+    }
+    client.headers.update(headers["coordinator"])
+
+    def send(role, version, action, **kwargs):
+        return client.post(
+            "/v1/actions",
+            headers=headers[role],
+            json={
+                "action": action,
+                "version": version,
+                "key": f"{action}-{version}",
+                **kwargs,
+            },
+        )
+
+    def screen(edge, version, role="analyst"):
+        return client.post(
+            f"/v1/screen/{edge}",
+            headers=headers[role],
+            json={"version": version, "key": "screen-" + edge},
+        )
+
+    request = {"request_id": "request-1"}
+    assert (
+        send("coordinator", 1, "plan", truck_id="truck-1", **request).status_code == 200
+    )
+    assert send("coordinator", 2, "approve", **request).status_code == 200
+    assert client.get("/v1/access").json()["layer"] is None
+    assert screen("short", 3).status_code == 409
+    assert send("analyst", 3, "replay", minutes=60).status_code == 200
+    layer = client.get("/v1/access").json()["layer"]
+    assert screen("short", 4, "driver").status_code == 403
+    for edge in ("outbound", "service", "rim"):
+        assert screen(edge, 4).status_code == 409
+    held = screen("short", 4).json()
+    assert held["statuses"]["short"] == "review"
+    assert held["deliveries"]["request-1"]["state"] == "held"
+    assert held["reservations"]["request-1"]["kits"] == 80
+    radar = held["evidence"][-1]
+    assert datetime.fromisoformat(radar["captured_at"]) == datetime.fromisoformat(
+        layer["captured_at"]
+    )
+    assert datetime.fromisoformat(radar["ingested_at"]) >= datetime.fromisoformat(
+        layer["available_at"]
+    )
+    assert screen("short", 4).json() == held
+    assert send("driver", 3, "depart", **request).status_code == 409
+    assert send("driver", 5, "depart", **request).status_code == 409
+    assert send("coordinator", 2, "approve", **request).json() == held
+    assert client.get("/v1/routes").json()["routes"][0]["minutes"] == 34
+    events = client.get("/v1/events?after=3", headers=headers["driver"]).json()
+    assert [row["version"] for row in events["events"]] == [4, 5]
+    assert events["events"][-1]["new_holds"] == ["request-1"]
+    assert not client.get("/v1/events?after=5").json()["events"]
+    assert client.get("/v1/events?after=6").status_code == 409
+    assert client.get("/v1/replay?version=4").json()["statuses"]["short"] == "verified"
+    assert client.get("/v1/replay?version=5").json() == held

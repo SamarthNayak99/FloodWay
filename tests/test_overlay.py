@@ -21,3 +21,16 @@ def test_available_radar_changes_verified_route_only_after_import():
         ]
         == 34
     )
+
+
+def test_late_prior_layer_delays_replay():
+    from packages.geo.overlay import observation_times
+
+    event = "2018-08-21T00:00:00Z"
+    delayed = "2018-08-22T01:00:00Z"
+    inputs = [
+        {"role": "permanent", "available_at": delayed},
+        {"role": "reference", "available_at": "2018-07-28T09:00:00Z"},
+        {"role": "event", "available_at": AVAILABLE, "captured_at": event},
+    ]
+    assert observation_times(inputs) == (event, delayed)

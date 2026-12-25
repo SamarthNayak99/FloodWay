@@ -1,5 +1,6 @@
 """Fictional geometry and conservative road exposure screening."""
 
+import json
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -9,10 +10,22 @@ import rasterio
 from rasterio.features import shapes
 from shapely.geometry import LineString, shape
 
+from packages.earth.manifest import MANIFEST
 from packages.earth.radar import fixture
 
 VIA = {"detour": [[76.41, 9.40], [76.445, 9.40]], "service": [[76.385, 9.45]]}
-AVAILABLE = "2018-08-21T09:00:00Z"
+
+
+def observation_times(inputs: list[dict]) -> tuple[str, str]:
+    event = next(item for item in inputs if item["role"] == "event")
+    # A derived layer cannot exist before all three inputs were available.
+    available = max(
+        (item["available_at"] for item in inputs), key=datetime.fromisoformat
+    )
+    return event["captured_at"], available
+
+
+CAPTURED, AVAILABLE = observation_times(json.loads(MANIFEST.read_text())["inputs"])
 
 
 def paths(payload):
@@ -68,7 +81,7 @@ def exposure(payload):
         )
     return {
         "available_at": AVAILABLE,
-        "captured_at": "2018-08-21T00:00:00Z",
+        "captured_at": CAPTURED,
         "source": "Synthetic VV change, 0.01 degree grid",
         "cells": layer(),
         "signals": signals,

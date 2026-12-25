@@ -10,14 +10,18 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import sleep
+from unittest.mock import patch
 from urllib.error import URLError
 from urllib.request import urlopen
 
+from fastapi.testclient import TestClient
 from sqlalchemy import URL, create_engine, text
 from sqlalchemy.engine import make_url
 
 from apps.api.domain import Role
+from apps.api.main import app
 from apps.api.seed import seed
+from apps.api.storage import engine
 
 
 @contextmanager
@@ -72,6 +76,66 @@ def totals(url: URL) -> dict:
             }
     finally:
         db.dispose()
+
+
+@contextmanager
+def fixture_client(url: URL):
+    tokens = {role: secrets.token_urlsafe(32) for role in Role}
+    env = {
+        "DATABASE_URL": url.render_as_string(hide_password=False),
+        "FLOODWAY_TOKENS": json.dumps(tokens),
+    }
+    with patch.dict(os.environ, env):
+        engine.cache_clear()
+        try:
+            with TestClient(app) as client:
+                yield (
+                    client,
+                    {
+                        role: {"Authorization": f"Bearer {token}"}
+                        for role, token in tokens.items()
+                    },
+                )
+        finally:
+            engine().dispose()
+            engine.cache_clear()
+
+
+def sample_receipt(url: URL) -> dict:
+    with fixture_client(url) as (client, headers):
+        version = 1
+        commands: tuple[tuple[str, Role, dict[str, str | int]], ...] = (
+            ("plan", Role.COORDINATOR, {"truck_id": "truck-1"}),
+            ("approve", Role.COORDINATOR, {}),
+            ("depart", Role.DRIVER, {}),
+            ("position", Role.DRIVER, {"location": "shelter-1"}),
+            ("receipt", Role.DRIVER, {"kits": 80}),
+        )
+        for action, role, fields in commands:
+            payload = {
+                "action": action,
+                "key": f"restore-fixture-{action}",
+                "version": version,
+                "request_id": "request-1",
+                **fields,
+            }
+            response = client.post("/v1/actions", headers=headers[role], json=payload)
+            response.raise_for_status()
+            version = response.json()["version"]
+        if response.json()["deliveries"]["request-1"]["state"] != "received":
+            raise RuntimeError("Fixture delivery was not received")
+        return payload
+
+
+def confirm_receipt_retry(url: URL, receipt: dict) -> None:
+    with fixture_client(url) as (client, headers):
+        for _ in range(2):
+            response = client.post(
+                "/v1/actions", headers=headers[Role.DRIVER], json=receipt
+            )
+            response.raise_for_status()
+            if response.json()["deliveries"]["request-1"]["state"] != "received":
+                raise RuntimeError("Restored receipt was not recognized")
 
 
 def smoke(url: URL):
@@ -166,6 +230,7 @@ def drill(browser=False) -> dict:
                 seed(conn)
         finally:
             db.dispose()
+        receipt = sample_receipt(source)
         if browser:
             smoke(source)
         before = totals(source)
@@ -193,8 +258,9 @@ def drill(browser=False) -> dict:
         migrate(target)
         if browser:
             smoke(target)
+        confirm_receipt_retry(target, receipt)
         if totals(target) != before:
-            raise RuntimeError("Redeployment mismatch")
+            raise RuntimeError("Redeployment or receipt retry changed state")
         return before
 
 

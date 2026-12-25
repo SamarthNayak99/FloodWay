@@ -9,7 +9,7 @@ from infra.recovery import drill
     not os.getenv("TEST_DATABASE_URL"), reason="requires local PostgreSQL with CREATEDB"
 )
 def test_database_restore():
-    assert drill() == {"revision": 1, "requests": 3, "kits": 120, "events": 1}
+    assert drill() == {"revision": 6, "requests": 3, "kits": 40, "events": 6}
 
 
 @pytest.mark.parametrize(

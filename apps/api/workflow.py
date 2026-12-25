@@ -204,6 +204,30 @@ def transition(delivery: dict, state: State) -> None:
     delivery["state"] = state
 
 
+def check_dispatch(payload: dict, demand: dict, delivery: dict) -> None:
+    """Validate the proposed trip against the locked snapshot, including on resume."""
+    truck = item(payload["vehicles"], delivery["truck_id"])
+    if (
+        not truck.get("available", True)
+        or truck["location"] != delivery["location"]
+        or truck["capacity"] < demand["kits"]
+    ):
+        raise ValueError("Vehicle changed")
+    plan = delivery["plans"][-1]
+    eligible = routes(payload, truck["location"], demand["destination"])["routes"]
+    if delivery["remaining"] != plan["edges"] or not any(
+        candidate["edges"] == plan["edges"] and candidate["minutes"] == plan["minutes"]
+        for candidate in eligible
+    ):
+        raise ValueError("Planned route no longer eligible")
+    holds = payload["reservations"]
+    existing = holds.get(demand["id"])
+    if existing and existing["kits"] != demand["kits"]:
+        raise ValueError("Demand changed")
+    if sum(r["kits"] for r in holds.values()) > payload["inventory"]["water_kits"]:
+        raise ValueError("Insufficient stock for reservations")
+
+
 def apply(payload: dict, cmd: Command, actor: Role) -> None:
     # A synthetic clock gives a strict order to operations even in a fast replay.
     now = datetime.fromisoformat(payload["clock"])
@@ -278,9 +302,7 @@ def apply(payload: dict, cmd: Command, actor: Role) -> None:
         return
     if cmd.action == Action.APPROVE:
         transition(delivery, State.APPROVED)
-        truck = item(payload["vehicles"], delivery["truck_id"])
-        if truck["location"] != delivery["location"]:
-            raise ValueError("Truck moved, replan required")
+        check_dispatch(payload, demand, delivery)
         stock.reserve(payload, rid, delivery["truck_id"])
         return
     if not reservation or reservation["truck_id"] != delivery["truck_id"]:
@@ -294,6 +316,7 @@ def apply(payload: dict, cmd: Command, actor: Role) -> None:
         raise ValueError("Truck or inventory changed")
     if cmd.action == Action.DEPART:
         transition(delivery, State.DISPATCHED)
+        check_dispatch(payload, demand, delivery)
         delivery["loaded"] = True
         return
     if delivery["state"] != State.DISPATCHED:
