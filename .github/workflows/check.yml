@@ -42,6 +42,12 @@ jobs:
             sudo apt-get install -y postgresql-client-16
           fi
           echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
-      - run: make setup doctor frontend check e2e field-test recovery
+      - name: Verify a clean database
+        run: |
+          createdb --template=template0 floodway_clean
+          make setup doctor frontend check e2e field-test recovery
         env:
-          TEST_DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1:${{ job.services.postgis.ports[5432] }}/floodway_test
+          PGHOST: 127.0.0.1
+          PGPORT: ${{ job.services.postgis.ports[5432] }}
+          PGUSER: postgres
+          TEST_DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1:${{ job.services.postgis.ports[5432] }}/floodway_clean
