@@ -137,6 +137,7 @@ test("radar layer shows available cells and distinguishes warnings from road clo
     { timeout: 20000 },
   );
   await expect(page.getByText(/Synthetic radar/)).toBeVisible();
+  await expect(page.getByText(/8 h old/)).toBeVisible();
   await expect(page.getByText(/Missing coverage/)).toBeVisible();
   await page.getByText("Road status and radar observations").click();
   await expect(

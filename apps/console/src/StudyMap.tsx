@@ -1,3 +1,4 @@
+import { observationAge } from "./observationAge";
 import { useEffect, useRef, useState } from "react";
 import {
   Map as LibreMap,
@@ -257,7 +258,8 @@ export default function StudyMap({ district, selected, select, token }: Props) {
         </div>
         {layer ? (
           <p>
-            {layer.source} · Observed {layer.captured_at} · Available{" "}
+            {layer.source} · Observed {layer.captured_at} ·{" "}
+            {observationAge(layer.captured_at, district.clock)} · Available{" "}
             {layer.available_at}
           </p>
         ) : (

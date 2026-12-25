@@ -1,3 +1,4 @@
+import { observationAge } from "./observationAge";
 import { useEffect, useRef, useState } from "react";
 import { api, type District } from "./district";
 import AccessHistory, { type History } from "./AccessHistory";
@@ -111,7 +112,8 @@ export default function AnalysisView({
       {access?.layer ? (
         <>
           <p>
-            {access.layer.source} · Observed {access.layer.captured_at} ·
+            {access.layer.source} · Observed {access.layer.captured_at} ·{" "}
+            {observationAge(access.layer.captured_at, district.clock)} ·
             Available {access.layer.available_at}
           </p>
           <ul>
