@@ -1,10 +1,13 @@
-import { useState, lazy, Suspense, type FormEvent } from "react";
+import { useState, useEffect, lazy, Suspense, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { getDistrict, type District } from "./district";
 import "./styles.css";
 import Desk from "./Desk";
 import AnalysisView from "./AnalysisView";
 
+import type { AtlasManifest } from "./Atlas";
+
+const Atlas = lazy(() => import("./Atlas"));
 const StudyMap = lazy(() => import("./StudyMap"));
 
 function DistrictView({
@@ -107,14 +110,38 @@ function DistrictView({
 }
 
 function App() {
-  const [desk, setDesk] = useState(false);
-  const [analysis, setAnalysis] = useState(false);
+  const [view, setView] = useState<
+    "atlas" | "overview" | "desk" | "analysis"
+  >();
+  const [atlas, setAtlas] = useState<AtlasManifest>();
   const [session, setSession] = useState<{
     district: District;
     token: string;
   }>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/atlas-data/manifest.json", { signal: controller.signal })
+      .then((response) => {
+        if (
+          !response.ok ||
+          !response.headers.get("content-type")?.includes("application/json")
+        )
+          return;
+        return response.json() as Promise<AtlasManifest>;
+      })
+      .then((data) => {
+        if (!controller.signal.aborted && data?.bounds?.length === 4)
+          setAtlas(data);
+      })
+      .catch(() => {
+        /* The simulation also works without a geographic data pack. */
+      });
+    return () => controller.abort();
+  }, []);
+  const activeView = view ?? (atlas ? "atlas" : "overview");
 
   async function connect(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -159,8 +186,7 @@ function App() {
           {session && (
             <button
               onClick={() => {
-                setDesk(false);
-                setAnalysis(false);
+                setView(undefined);
                 setSession(undefined);
               }}
             >
@@ -169,42 +195,49 @@ function App() {
           )}
         </div>
       </header>
-      <aside>Simulated data · Training exercise only</aside>
+      <aside>
+        {session && activeView === "atlas"
+          ? "Historical satellite observations · Modern roads · Illustrative route"
+          : "Simulated data · Training exercise only"}
+      </aside>
       <main>
         {session ? (
           <>
             <nav aria-label="Console views">
+              {atlas && (
+                <button
+                  aria-pressed={activeView === "atlas"}
+                  onClick={() => setView("atlas")}
+                >
+                  Satellite atlas
+                </button>
+              )}
               <button
-                aria-pressed={!desk && !analysis}
-                onClick={() => {
-                  setDesk(false);
-                  setAnalysis(false);
-                }}
+                aria-pressed={activeView === "overview"}
+                onClick={() => setView("overview")}
               >
                 Overview
               </button>
               <button
-                aria-pressed={desk}
-                onClick={() => {
-                  setDesk(true);
-                  setAnalysis(false);
-                }}
+                aria-pressed={activeView === "desk"}
+                onClick={() => setView("desk")}
               >
                 Request desk
               </button>
               <button
-                aria-pressed={analysis}
-                onClick={() => {
-                  setDesk(false);
-                  setAnalysis(true);
-                }}
+                aria-pressed={activeView === "analysis"}
+                onClick={() => setView("analysis")}
               >
                 Analysis
               </button>
             </nav>
-            {analysis ? (
+            {activeView === "atlas" && atlas ? (
+              <Suspense fallback={<p>Preparing satellite atlas…</p>}>
+                <Atlas manifest={atlas} />
+              </Suspense>
+            ) : activeView === "analysis" ? (
               <AnalysisView key={session.district.version} {...session} />
-            ) : desk ? (
+            ) : activeView === "desk" ? (
               <Desk
                 {...session}
                 update={(district) =>

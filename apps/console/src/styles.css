@@ -343,3 +343,7 @@ select {
 .history-scroll table {
   min-width: 58rem;
 }
+
+nav[aria-label="Console views"] {
+  flex-wrap: wrap;
+}

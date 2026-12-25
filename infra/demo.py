@@ -10,7 +10,8 @@ from time import perf_counter
 import uvicorn
 from alembic import command
 from alembic.config import Config
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from apps.api.main import app
@@ -50,6 +51,28 @@ def build() -> FastAPI:
                     }
                 )
             )
+
+    atlas = os.getenv("FLOODWAY_ATLAS_DIR")
+    if atlas:
+        directory = Path(atlas).resolve()
+        files = {
+            "manifest.json",
+            "optical.png",
+            "before.png",
+            "after.png",
+            "water.png",
+            "roads.geojson",
+            "route.geojson",
+        }
+
+        @app.get("/atlas-data/{name}", include_in_schema=False)
+        def atlas_asset(name: str) -> FileResponse:
+            if name not in files:
+                raise HTTPException(404)
+            file = (directory / name).resolve()
+            if file != directory / name or not file.is_file():
+                raise HTTPException(404)
+            return FileResponse(file)
 
     app.mount("/", StaticFiles(directory=console, html=True))
     return app
