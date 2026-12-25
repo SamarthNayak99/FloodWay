@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { test, expect, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import type { District } from "../src/district";
@@ -212,6 +213,23 @@ test("accessibility history follows the selected replay revision", async ({
   await expect(
     table.getByRole("cell", { name: "Unavailable", exact: true }),
   ).toHaveCount(1);
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export exercise report" }).click();
+  const file = await pending;
+  expect(file.suggestedFilename()).toBe("floodway-exercise-report.json");
+  const raw = await readFile(await file.path(), "utf8");
+  expect(raw).not.toContain("local-fixture");
+  const report = JSON.parse(raw);
+  expect(report).toMatchObject({
+    simulated: true,
+    current: { revision: 2, access: { version: 2 }, fleet: { version: 2 } },
+    replay: { revision: 1, inventory: district.inventory },
+    history: {
+      version: 1,
+      history: [{ version: 1, layer_available: false, from_depot: 180 }],
+    },
+  });
+  expect(report.history.history).toHaveLength(1);
 });
 
 test("fleet badges and accessible positions follow the assigned truck", async ({
@@ -238,4 +256,49 @@ test("fleet badges and accessible positions follow the assigned truck", async ({
   await expect(
     page.getByRole("button", { name: "Locate Canal fork" }),
   ).toHaveAttribute("aria-pressed", "true");
+});
+
+test("warning history includes field and imported evidence without a radar layer", async ({
+  page,
+}) => {
+  const report = {
+    edge_id: "short",
+    warning: true,
+    observer: "driver",
+    source: "field",
+    captured_at: "2018-08-21T07:45:00Z",
+    ingested_at: district.clock,
+    reason: "Water at ramp",
+  };
+  const evidence = [
+    report,
+    {
+      ...report,
+      edge_id: "detour",
+      observer: "analyst",
+      source: "radar",
+      captured_at: "2018-08-21T06:10:00Z",
+      reason: "Imported candidate",
+    },
+    { ...report, reason: "Future report", ingested_at: "2018-08-22T09:00:00Z" },
+    { ...report, reason: "Routine report", warning: false },
+  ];
+  await page.route("**/v1/district", (r) =>
+    r.fulfill({ json: { ...district, evidence } }),
+  );
+  await page.route("**/v1/access", (r) =>
+    r.fulfill({ json: { version: district.version, paths: {}, layer: null } }),
+  );
+  await open(page);
+  const rows = page
+    .getByRole("region", { name: "Warning history" })
+    .getByRole("listitem");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0)).toContainText("detour · radar · analyst");
+  await expect(rows.nth(0)).toContainText("Imported candidate");
+  await expect(rows.nth(0)).toContainText("1 h 50 min old");
+  await expect(rows.nth(1)).toContainText("short · field · driver");
+  await expect(rows.nth(1)).toContainText("Water at ramp");
+  await expect(rows.nth(1)).toContainText(report.captured_at);
+  await expect(rows.nth(1)).toContainText("15 min old");
 });

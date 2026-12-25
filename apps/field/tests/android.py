@@ -18,13 +18,16 @@ tokens = {role: secrets.token_hex(24) for role in ("driver", "coordinator")}
 
 def adb(*args):
     # Never surface credentials or UI contents in runner output.
-    result = subprocess.run(
-        ["adb", *map(str, args)],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
+    try:
+        result = subprocess.run(
+            ["adb", *map(str, args)],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Android device command timed out") from None
     if result.returncode:
         raise RuntimeError("Android device command failed")
     return result.stdout

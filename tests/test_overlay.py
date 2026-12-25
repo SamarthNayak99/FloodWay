@@ -34,3 +34,37 @@ def test_late_prior_layer_delays_replay():
         {"role": "event", "available_at": AVAILABLE, "captured_at": event},
     ]
     assert observation_times(inputs) == (event, delayed)
+
+
+def test_channel_bridge_and_missing_tile_preserve_road_decisions(monkeypatch):
+    from copy import deepcopy
+
+    from shapely.geometry import box, mapping
+
+    from packages.geo import overlay
+
+    # A canal runs parallel to the approach without crossing its centerline.
+    cells = [
+        {"geometry": mapping(box(76.373, 9.4301, 76.389, 9.431)), "class": 1},
+        {"geometry": mapping(box(76.394, 9.428, 76.405, 9.432)), "class": 1},
+        {"geometry": mapping(box(76.421, 9.428, 76.44, 9.432)), "class": 255},
+    ]
+    monkeypatch.setattr(overlay, "layer", lambda: cells)
+    payload = district()
+    payload["clock"] = AVAILABLE
+    payload["statuses"] = {
+        "approach": "verified",
+        "outbound": "closed",
+        "short": "review",
+    }
+    payload["edges"] = [e for e in payload["edges"] if e["id"] in payload["statuses"]]
+    for edge in payload["edges"]:
+        edge["verified"] = payload["statuses"][edge["id"]] == "verified"
+    before = deepcopy(payload)
+    signals = exposure(payload)["signals"]
+    assert {s["edge"]: s["reason"] for s in signals} == {
+        "outbound": "bridge deck inspection",
+        "short": "missing coverage",
+    }
+    assert not any(s["warning"] for s in signals)
+    assert payload == before

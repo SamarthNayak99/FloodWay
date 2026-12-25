@@ -20,6 +20,15 @@ export type District = {
   }[];
   version: number;
   statuses: Record<string, string>;
+  evidence?: {
+    edge_id: string;
+    warning: boolean;
+    observer: string;
+    source: string;
+    captured_at: string;
+    ingested_at: string;
+    reason: string;
+  }[];
   reservations: Record<string, { kits: number; truck_id: string }>;
   deliveries: Record<
     string,

@@ -68,6 +68,15 @@ export default function StudyMap({ district, selected, select, token }: Props) {
     Date.parse(current.layer.available_at) <= Date.parse(district.clock)
       ? current.layer
       : null;
+  const clock = Date.parse(district.clock);
+  const warnings = (district.evidence ?? [])
+    .filter(
+      (entry) =>
+        entry.warning &&
+        Date.parse(entry.captured_at) <= clock &&
+        Date.parse(entry.ingested_at) <= clock,
+    )
+    .reverse();
   const status = (id: string, boundary: boolean) => {
     const value = district.statuses?.[id];
     return value === "closed"
@@ -306,6 +315,29 @@ export default function StudyMap({ district, selected, select, token }: Props) {
             </li>
           ))}
         </ul>
+        {warnings.length > 0 && (
+          <section aria-label="Warning history">
+            <h3>Warning history</h3>
+            <p>
+              Newest reports first. Check current road status before planning.
+            </p>
+            <ol>
+              {warnings.map((entry, index) => (
+                <li key={entry.ingested_at + index}>
+                  <strong>
+                    {entry.edge_id} · {entry.source} · {entry.observer}
+                  </strong>
+                  <br />
+                  {entry.reason}
+                  <br />
+                  <time dateTime={entry.captured_at}>{entry.captured_at}</time>
+                  {" · "}
+                  {observationAge(entry.captured_at, district.clock)}
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
         <details>
           <summary>Road status and radar observations</summary>
           <ul>
