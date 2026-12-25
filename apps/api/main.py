@@ -10,6 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from apps.api import exposure, field, timeline
 from apps.api.actions import router
 from apps.api.auth import require
 from apps.api.domain import Action, Contract, Error, Role
@@ -61,6 +62,9 @@ def health() -> dict[str, str]:
 
 
 app.include_router(router)
+app.include_router(field.router)
+app.include_router(exposure.router)
+app.include_router(timeline.router)
 
 
 class AuditEvent(Contract):

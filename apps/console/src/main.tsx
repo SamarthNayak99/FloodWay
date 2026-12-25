@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { getDistrict, type District } from "./district";
 import "./styles.css";
 import Desk from "./Desk";
+import AnalysisView from "./AnalysisView";
 
 const StudyMap = lazy(() => import("./StudyMap"));
 
@@ -32,7 +33,7 @@ function DistrictView({ district }: { district: District }) {
         {[
           [district.locations.length, "Locations"],
           [district.vehicles.length, "Trucks"],
-          [district.inventory.water_kits, "Water kits"],
+          [district.inventory.water_kits ?? "Restricted", "Water kits"],
           [district.requests.length, "Requests"],
         ].map(([value, title]) => (
           <div key={title}>
@@ -100,6 +101,7 @@ function DistrictView({ district }: { district: District }) {
 
 function App() {
   const [desk, setDesk] = useState(false);
+  const [analysis, setAnalysis] = useState(false);
   const [session, setSession] = useState<{
     district: District;
     token: string;
@@ -151,6 +153,7 @@ function App() {
             <button
               onClick={() => {
                 setDesk(false);
+                setAnalysis(false);
                 setSession(undefined);
               }}
             >
@@ -164,14 +167,37 @@ function App() {
         {session ? (
           <>
             <nav aria-label="Console views">
-              <button aria-pressed={!desk} onClick={() => setDesk(false)}>
+              <button
+                aria-pressed={!desk && !analysis}
+                onClick={() => {
+                  setDesk(false);
+                  setAnalysis(false);
+                }}
+              >
                 Overview
               </button>
-              <button aria-pressed={desk} onClick={() => setDesk(true)}>
+              <button
+                aria-pressed={desk}
+                onClick={() => {
+                  setDesk(true);
+                  setAnalysis(false);
+                }}
+              >
                 Request desk
               </button>
+              <button
+                aria-pressed={analysis}
+                onClick={() => {
+                  setDesk(false);
+                  setAnalysis(true);
+                }}
+              >
+                Analysis
+              </button>
             </nav>
-            {desk ? (
+            {analysis ? (
+              <AnalysisView key={session.district.version} {...session} />
+            ) : desk ? (
               <Desk
                 {...session}
                 update={(district) =>

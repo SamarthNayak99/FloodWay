@@ -50,7 +50,10 @@ export default function StudyMap({ district, selected, select }: Props) {
                   // Separate overlapping branches in the fictional network.
                   const via =
                     edge.id === "detour"
-                      ? [[76.422, 9.412]]
+                      ? [
+                          [76.41, 9.4],
+                          [76.445, 9.4],
+                        ]
                       : edge.id === "service"
                         ? [[76.385, 9.45]]
                         : [];

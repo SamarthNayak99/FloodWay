@@ -7,6 +7,7 @@ from sqlalchemy import Connection, text
 from apps.api.domain import District
 from apps.api.storage import audit, engine
 from data.district import district
+from packages.geo.overlay import paths
 
 
 def seed(connection: Connection, scenario: str = "demo") -> bool:
@@ -29,11 +30,17 @@ def seed(connection: Connection, scenario: str = "demo") -> bool:
     connection.execute(
         text("""INSERT INTO road (scenario_id, id, source, target, path)
             VALUES (:scenario, :id, :source, :target,
-                ST_MakeLine(
-                    (SELECT point FROM location WHERE scenario_id=:scenario AND id=:source),
-                    (SELECT point FROM location WHERE scenario_id=:scenario AND id=:target)
-                ))"""),
-        [{"scenario": scenario, **edge} for edge in payload["edges"]],
+                ST_SetSRID(ST_GeomFromGeoJSON(:line),4326))"""),
+        [
+            {
+                "scenario": scenario,
+                **edge,
+                "line": json.dumps(
+                    {"type": "LineString", "coordinates": paths(payload)[edge["id"]]}
+                ),
+            }
+            for edge in payload["edges"]
+        ],
     )
     audit(connection, scenario, 1, "system", "seed", {}, {"seed": payload["seed"]})
     return True

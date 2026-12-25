@@ -17,7 +17,7 @@ test("mid-trip closure at " + position, async ({ page, request }) => {
   }
   async function read(): Promise<District> {
     const response = await request.get("/v1/district", {
-      headers: headers("driver"),
+      headers: headers("coordinator"),
     });
     expect(response.ok()).toBeTruthy();
     return response.json();
@@ -56,12 +56,17 @@ test("mid-trip closure at " + position, async ({ page, request }) => {
   await expect(page.getByText("34 min", { exact: true })).toBeVisible();
   await plan();
   await state("planned");
-  await act("driver", "depart", req, 409);
+  await act("driver", "depart", req, 403);
   await signIn("driver");
   await expect(page.getByText(/driver · Revision/)).toBeVisible();
   await expect(button("Approve plan")).toHaveCount(0);
   await act("driver", "approve", req, 403);
-  await road("analyst", "import", "short");
+  await act("analyst", "replay", { minutes: 60 });
+  const screen = await request.post("/v1/screen/short", {
+    headers: headers("analyst"),
+    data: { version: (await read()).version, key: randomUUID() },
+  });
+  expect(screen.status()).toBe(200);
   await signIn("coordinator");
   await state("held");
   await expect(page.getByText("34 min", { exact: true })).toBeVisible();

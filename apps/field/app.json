@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "FloodWay Field",
+    "slug": "floodway-field",
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Use your location to opt into a simulated road check."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Select only a fictional exercise image.",
+          "microphonePermission": false,
+          "cameraPermission": false
+        }
+      ],
+      "expo-sqlite"
+    ],
+    "android": { "allowBackup": false }
+  }
+}

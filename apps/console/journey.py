@@ -74,7 +74,9 @@ def journey(position: str):
                 else:
                     raise RuntimeError("Temporary API unavailable")
                 subprocess.run(
-                    ["node_modules/.bin/playwright", "test", "journey.spec.ts"],
+                    ["node", "../field/tests/drill.mjs"]
+                    if position == "field"
+                    else ["node_modules/.bin/playwright", "test", "journey.spec.ts"],
                     cwd=Path(__file__).parent,
                     env=env,
                     check=True,
@@ -90,5 +92,5 @@ if __name__ == "__main__":
     if not os.getenv("TEST_DATABASE_URL"):
         raise SystemExit("Provide an empty, disposable PostGIS TEST_DATABASE_URL")
     os.environ["DATABASE_URL"] = os.environ["TEST_DATABASE_URL"]
-    for position in ("fork", "beyond"):
+    for position in ("field",) if "--field" in sys.argv else ("fork", "beyond"):
         journey(position)

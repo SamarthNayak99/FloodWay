@@ -11,7 +11,7 @@ export type District = {
   locations: Place[];
   edges: { id: string; source: string; target: string; boundary: boolean }[];
   vehicles: { id: string; capacity: number; location: string }[];
-  inventory: { water_kits: number };
+  inventory: { water_kits?: number };
   requests: {
     id: string;
     destination: string;
@@ -68,7 +68,9 @@ export async function getDistrict(
     !Array.isArray(data.edges) ||
     !Array.isArray(data.vehicles) ||
     !Array.isArray(data.requests) ||
-    !Number.isFinite(data.inventory?.water_kits) ||
+    !data.inventory ||
+    (data.inventory.water_kits !== undefined &&
+      !Number.isFinite(data.inventory.water_kits)) ||
     !Number.isFinite(Date.parse(data.clock))
   )
     throw new Error("Invalid study");

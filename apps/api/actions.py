@@ -6,8 +6,9 @@ from sqlalchemy import Connection, text
 
 from apps.api.auth import identity, require
 from apps.api.domain import PERMISSIONS, Action, District, Role
+from apps.api.field import assigned, view
 from apps.api.storage import audit, engine
-from apps.api.workflow import Command, apply, initialize, routes
+from apps.api.workflow import Command, Observation, apply, initialize, routes
 
 router = APIRouter(prefix="/v1")
 
@@ -33,7 +34,7 @@ def load(connection: Connection, *, lock: bool = False) -> tuple[int, dict]:
 def district(actor: Annotated[Role, Depends(require(Action.VIEW))]) -> District:
     with engine().connect() as connection:
         version, payload = load(connection)
-    return District.model_validate({**payload, "version": version})
+    return view(actor, payload, version)
 
 
 @router.get("/routes")
@@ -54,6 +55,7 @@ def summary(payload: dict, command: Command) -> dict:
     rid = getattr(command, "request_id", None)
     edge_id = getattr(command, "edge_id", None)
     return {
+        "clock": payload["clock"],
         "request": rid,
         "state": payload["deliveries"].get(rid, {}).get("state"),
         "edge": edge_id,
@@ -68,6 +70,9 @@ def summary(payload: dict, command: Command) -> dict:
 
 @router.post("/actions")
 def execute(command: Command, actor: Annotated[Role, Depends(identity)]) -> District:
+    if isinstance(command, Observation) and command.coordinate:
+        command.coordinate.lon = round(command.coordinate.lon, 3)
+        command.coordinate.lat = round(command.coordinate.lat, 3)
     if Action(command.action) not in PERMISSIONS[actor]:
         raise HTTPException(403, "Permission denied")
     with engine().begin() as connection:
@@ -84,9 +89,15 @@ def execute(command: Command, actor: Annotated[Role, Depends(identity)]) -> Dist
             params,
         )
         if duplicate:
-            return District.model_validate({**payload, "version": version})
+            return view(actor, payload, version)
         if duplicate is False or command.version != version:
             raise HTTPException(409, "Operation conflict or stale version")
+        if (
+            actor == Role.DRIVER
+            and hasattr(command, "request_id")
+            and command.request_id not in assigned(payload)
+        ):
+            raise HTTPException(403, "Not assigned")
         before = summary(payload, command)
         try:
             apply(payload, command, actor)
@@ -112,4 +123,4 @@ def execute(command: Command, actor: Annotated[Role, Depends(identity)]) -> Dist
             VALUES ('demo',:actor,:key,:version,CAST(:command AS jsonb))"""),
             params,
         )
-        return result
+        return view(actor, payload, result.version)

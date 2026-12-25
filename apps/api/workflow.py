@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, Field
 
-from apps.api.domain import Action, Contract, Role, State, Transition
+from apps.api.domain import Action, Contract, Coordinate, Role, State, Transition
 from packages.logistics import stock
 from packages.routing.routes import options
 
@@ -24,6 +24,7 @@ class Observation(Operation):
     reason: str = Field(min_length=1, max_length=160, pattern=r"\S")
     captured_at: AwareDatetime | None = None
     warning: bool = False
+    coordinate: Coordinate | None = None
 
 
 class RequestAction(Operation):
@@ -146,6 +147,9 @@ def observe(payload: dict, command: Observation, actor: Role) -> None:
     payload["evidence"].append(
         {
             "edge_id": edge["id"],
+            "coordinate": command.coordinate.model_dump()
+            if command.coordinate
+            else None,
             "source": "radar" if command.action == "import" else "field",
             "action": command.action,
             "observer": actor,

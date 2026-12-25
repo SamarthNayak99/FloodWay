@@ -24,6 +24,7 @@ def test_postgis_lifecycle(monkeypatch):
     database = engine()
     assert not {
         "operation",
+        "photo",
         "scenario",
         "road",
         "location",
@@ -63,6 +64,26 @@ def test_postgis_lifecycle(monkeypatch):
         assert events[0]["reason"] == "seed"
         assert token not in json.dumps(events)
         exercise(client, monkeypatch)
+        from apps.api.timeline import reconstruct
+
+        with database.begin() as connection:
+            assert seed(connection, "isolated")
+            fresh = reconstruct(connection, "isolated", 1)
+            assert fresh.inventory["water_kits"] == 120
+            assert (
+                connection.scalar(
+                    text("SELECT version FROM scenario WHERE id='isolated'")
+                )
+                == 1
+            )
+            assert (
+                connection.scalar(text("SELECT version FROM scenario WHERE id='demo'"))
+                > 1
+            )
+            connection.execute(text("UPDATE photo SET expires_at=now()"))
+        assert client.get("/v1/photos/request-1/image").status_code == 404
+        with database.connect() as connection:
+            assert not connection.scalar(text("SELECT count(*) FROM photo"))
     finally:
         command.downgrade(config, "base")
         database.dispose()
@@ -104,15 +125,21 @@ def exercise(client, monkeypatch):
     short = {"edge_id": "short", "reason": "flood"}
     detour = {"edge_id": "detour", "reason": "inspection"}
     assert choices() == [18, 34]
+    assert client.get("/v1/fleet").json()["status"] == "optimal"
+    assert not client.get("/v1/district", headers=headers["driver"]).json()["requests"]
     act("plan", **truck)
-    act("depart", "driver", 409, **request)
+    act("depart", "driver", 403, **request)
     act("approve", "driver", 403, **request)
     act("import", "analyst", **short)
     assert choices() == [34]
     act("approve", expected=409, **request)
     act("close", "authority", **detour)
     assert choices() == []
-    act("report", "driver", **detour)
+    act("report", "driver", 422, coordinate={"lat": 94, "lon": 76}, **detour)
+    report = act(
+        "report", "driver", coordinate={"lat": 9.431234, "lon": 76.4245}, **detour
+    )
+    assert report["evidence"][-1]["coordinate"]["lat"] == 9.431
     act("withdraw", "driver", 403, **detour)
     act("verify", "inspector", 409, **detour)
     assert choices() == []
@@ -120,6 +147,7 @@ def exercise(client, monkeypatch):
     act("verify", "inspector", **short)
     act("plan", **truck)
     approved = act("approve", **request)
+    photo_checks(client, headers)
     assert approved["reservations"]["request-1"]["kits"] == 80
     act("depart", "driver", 409, version=version - 1, **request)
     act("depart", "driver", **request)
@@ -144,7 +172,10 @@ def exercise(client, monkeypatch):
     act("position", "driver", location="shelter-1", **request)
     receipt = {"version": version, "key": "replay", "kits": 80, **request}
     result = act("receipt", "driver", **receipt)
-    assert result["inventory"]["water_kits"] == 40 and not result["reservations"]
+    assert (
+        client.get("/v1/district").json()["inventory"]["water_kits"] == 40
+        and not result["reservations"]
+    )
     assert act("receipt", "driver", **receipt) == result
     act("receipt", "driver", 409, **{**receipt, "kits": 79})
     assert len(client.get("/v1/audit").json()) == version
@@ -173,11 +204,48 @@ def exercise(client, monkeypatch):
     assert sum(r["kits"] for r in final["reservations"].values()) == 35
     winner = next(iter(final["reservations"]))
     act("approve", expected=409, request_id="b" if winner == "a" else "a")
+    act("depart", "driver", 403, request_id=winner)
+    monkeypatch.setenv("FLOODWAY_DRIVER_TRUCK", "truck-2")
     act("depart", "driver", request_id=winner)
     act("position", "driver", location="hospital", request_id=winner)
     partial = act("receipt", "driver", kits=30, request_id=winner)
     assert partial["deliveries"][winner]["outstanding"] == 5
-    assert not partial["reservations"] and partial["inventory"]["water_kits"] == 10
+    assert (
+        not partial["reservations"]
+        and client.get("/v1/district").json()["inventory"]["water_kits"] == 10
+    )
     expired = act("replay", "analyst", minutes=361)
     assert expired["statuses"]["detour"] == "review"
     assert expired["statuses"]["short"] == "closed"
+
+    events = client.get("/v1/events?after=2").json()["events"]
+    assert [e["version"] for e in events] == list(range(3, version + 1))
+    assert any(e["new_holds"] == ["request-1"] for e in events)
+    assert client.get("/v1/replay?version=1").json()["inventory"]["water_kits"] == 120
+    assert client.get("/v1/replay?version=2").json()["statuses"]["short"] == "verified"
+    assert client.get("/v1/replay?version=3").json()["statuses"]["short"] == "review"
+    assert client.get(f"/v1/replay?version={version}").json() == expired
+    assert client.get("/v1/district").json() == expired
+
+
+def photo_checks(client, headers):
+    from io import BytesIO
+
+    from PIL import Image
+
+    path = "/v1/photos/request-1/image"
+    buffer = BytesIO()
+    Image.new("RGB", (20, 20)).save(buffer, "JPEG", comment=b"tracking-id")
+    auth = {**headers["driver"], "Content-Type": "image/jpeg"}
+    assert client.post(path, headers=auth, content=b"broken").status_code == 415
+    assert (
+        client.post(path, headers=auth, content=b"x" * (2**21 + 1)).status_code == 413
+    )
+    for _ in range(2):
+        assert (
+            client.post(path, headers=auth, content=buffer.getvalue()).status_code
+            == 200
+        )
+    assert client.get(path, headers=headers["analyst"]).status_code == 403
+    saved = client.get(path)
+    assert saved.status_code == 200 and b"tracking-id" not in saved.content
