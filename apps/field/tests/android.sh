@@ -21,7 +21,7 @@ echo no | avdmanager create avd --name field_test --package "$image"
   cat >app/src/main/res/xml/drill_network.xml <<'XML'
 <network-security-config>
   <base-config cleartextTrafficPermitted="false"/>
-  <domain-config cleartextTrafficPermitted="true"><domain>127.0.0.1</domain></domain-config>
+  <domain-config cleartextTrafficPermitted="true"><domain includeSubdomains="false">127.0.0.1</domain></domain-config>
 </network-security-config>
 XML
   sed -i 's|<application\b|<application android:networkSecurityConfig="@xml/drill_network"|' app/src/main/AndroidManifest.xml
