@@ -1,0 +1,101 @@
+{
+  "study": "Kuttanad, Kerala",
+  "bbox": [
+    76.36,
+    9.38,
+    76.46,
+    9.48
+  ],
+  "crs": "EPSG:4326",
+  "projected_crs": "EPSG:32643",
+  "targets": [
+    {
+      "source": "https://developers.google.com/earth-engine/datasets/catalog/COPERNICUS_S1_GRD",
+      "dates": [
+        "2018-07-28",
+        "2018-08-21"
+      ],
+      "platform": "Sentinel-1A",
+      "orbit": 165,
+      "direction": "DESCENDING",
+      "mode": "IW",
+      "polarization": "VV",
+      "license": "Copernicus Sentinel Data Terms and Conditions",
+      "attribution": "Copernicus Sentinel data 2018"
+    },
+    {
+      "source": "https://developers.google.com/earth-engine/datasets/catalog/JRC_GSW1_4_YearlyHistory",
+      "year": 2017,
+      "license": "Copernicus free and open access",
+      "attribution": "EC JRC/Google, Global Surface Water v1.4"
+    },
+    {
+      "source": "https://www.openstreetmap.org/copyright",
+      "license": "ODbL 1.0",
+      "attribution": "© OpenStreetMap contributors"
+    }
+  ],
+  "simulated": true,
+  "inputs": [
+    {
+      "role": "reference",
+      "file": "data/fixtures/reference.asc",
+      "source": "Synthetic ASCII grid",
+      "product_id": "fictional-reference",
+      "version": "1",
+      "license": "CC0-1.0",
+      "attribution": "Synthetic FloodWay drill",
+      "captured_at": "2018-07-28T00:00:00Z",
+      "available_at": "2018-07-28T09:00:00Z",
+      "bbox": [
+        76.36,
+        9.38,
+        76.46,
+        9.48
+      ],
+      "crs": "EPSG:4326",
+      "resolution_degrees": 0.01,
+      "sha256": "9ee1660785a0fe126c048e20afab15c39252810c86839bffd991708e237a7377"
+    },
+    {
+      "role": "event",
+      "file": "data/fixtures/event.asc",
+      "source": "Synthetic ASCII grid",
+      "product_id": "fictional-event",
+      "version": "1",
+      "license": "CC0-1.0",
+      "attribution": "Synthetic FloodWay drill",
+      "captured_at": "2018-08-21T00:00:00Z",
+      "available_at": "2018-08-21T09:00:00Z",
+      "bbox": [
+        76.36,
+        9.38,
+        76.46,
+        9.48
+      ],
+      "crs": "EPSG:4326",
+      "resolution_degrees": 0.01,
+      "sha256": "22c73bcdaca22e9192acdf6fa9b7e508fbe4d0886ee9a8e6156a2dd2566959cb"
+    },
+    {
+      "role": "permanent",
+      "file": "data/fixtures/permanent.asc",
+      "source": "Synthetic ASCII grid",
+      "product_id": "fictional-permanent",
+      "version": "1",
+      "license": "CC0-1.0",
+      "attribution": "Synthetic FloodWay drill",
+      "captured_at": "2017-12-31T00:00:00Z",
+      "available_at": "2017-12-31T09:00:00Z",
+      "bbox": [
+        76.36,
+        9.38,
+        76.46,
+        9.48
+      ],
+      "crs": "EPSG:4326",
+      "resolution_degrees": 0.01,
+      "sha256": "c8f6ade85e8c74bf293a973b043f3b055de3c95f901c40fc2f22c5eb62046bff"
+    }
+  ]
+}

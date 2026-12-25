@@ -1,0 +1,72 @@
+[
+  {
+    "product_id": "S1A_IW_GRDH_1SDV_20180728T004108_20180728T004132_022987_027EB1_rtc",
+    "source": "https://planetarycomputer.microsoft.com/api/data/v1/item/crop/76.36,9.38,76.46,9.48.tif?collection=sentinel-1-rtc&item=S1A_IW_GRDH_1SDV_20180728T004108_20180728T004132_022987_027EB1_rtc&assets=vv",
+    "license": "Copernicus Sentinel Data Terms and Conditions",
+    "attribution": "Contains modified Copernicus Sentinel data 2018, processed by Microsoft Planetary Computer",
+    "captured_at": "2018-07-28T00:41:20.544001Z",
+    "sha256": "17ceecb567afd1642be345d0cf791501fe515e6c49fb3d36e18aa43ea5cdbd9b",
+    "bbox": [
+      76.36,
+      9.38,
+      76.46,
+      9.48
+    ],
+    "crs": "EPSG:4326",
+    "shape": [
+      1103,
+      1103
+    ],
+    "bands": [
+      "gamma0 linear power VV",
+      "validity mask"
+    ],
+    "valid_pixels": 1216609,
+    "total_pixels": 1216609,
+    "available_at": null,
+    "version": "Planetary Computer Sentinel-1 RTC",
+    "relative_orbit": 165,
+    "pass_direction": "descending",
+    "mode": "IW"
+  },
+  {
+    "product_id": "S1A_IW_GRDH_1SDV_20180821T004109_20180821T004134_023337_0289D5_rtc",
+    "source": "https://planetarycomputer.microsoft.com/api/data/v1/item/crop/76.36,9.38,76.46,9.48.tif?collection=sentinel-1-rtc&item=S1A_IW_GRDH_1SDV_20180821T004109_20180821T004134_023337_0289D5_rtc&assets=vv",
+    "license": "Copernicus Sentinel Data Terms and Conditions",
+    "attribution": "Contains modified Copernicus Sentinel data 2018, processed by Microsoft Planetary Computer",
+    "captured_at": "2018-08-21T00:41:21.909646Z",
+    "sha256": "7f5fc77121accb456f26aeb8699d83301237864488770f7eec1681202c6d42ca",
+    "bbox": [
+      76.36,
+      9.38,
+      76.46,
+      9.48
+    ],
+    "crs": "EPSG:4326",
+    "shape": [
+      1103,
+      1103
+    ],
+    "bands": [
+      "gamma0 linear power VV",
+      "validity mask"
+    ],
+    "valid_pixels": 1216609,
+    "total_pixels": 1216609,
+    "available_at": null,
+    "version": "Planetary Computer Sentinel-1 RTC",
+    "relative_orbit": 165,
+    "pass_direction": "descending",
+    "mode": "IW"
+  },
+  {
+    "product_id": "downloads2/yearly/yearlyClassification2017/0000280000-0001000000.tif",
+    "source": "https://storage.googleapis.com/global-surface-water/downloads2/yearly/yearlyClassification2017/0000280000-0001000000.tif",
+    "sha256": "a168226221d417a1b88516aef138530c464c425c94006863260cb12c33cced8b",
+    "attribution": "EC JRC/Google Global Surface Water 2017, legacy yearly classification",
+    "license": "European Commission reuse policy, acknowledge EC JRC/Google",
+    "available_at": "2019-07-22T12:12:56.132Z",
+    "year": 2017,
+    "version": "legacy yearly classification"
+  }
+]

@@ -1,0 +1,59 @@
+"""Loopback-only deployment of the prebuilt console and API."""
+
+import json
+import logging
+import os
+from collections import Counter
+from pathlib import Path
+from time import perf_counter
+
+import uvicorn
+from alembic import command
+from alembic.config import Config
+from fastapi import FastAPI, Request
+from fastapi.staticfiles import StaticFiles
+
+from apps.api.main import app
+from apps.api.seed import seed
+from apps.api.storage import engine
+
+console = Path(__file__).resolve().parents[1] / "apps/console/dist"
+
+
+def build() -> FastAPI:
+    if not (console / "index.html").is_file():
+        raise RuntimeError("Build apps/console first")
+    if not os.getenv("FLOODWAY_TOKENS"):
+        raise RuntimeError("Configure simulation credentials")
+    command.upgrade(Config("db/alembic.ini"), "head")
+    with engine().begin() as conn:
+        seed(conn)
+    counts: Counter[int] = Counter()
+
+    @app.middleware("http")
+    async def telemetry(request: Request, call_next):
+        start = perf_counter()
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        finally:
+            counts[status] += 1
+            logging.getLogger("uvicorn.error").info(
+                json.dumps(
+                    {
+                        "status": status,
+                        "count": counts[status],
+                        "route": getattr(request.scope.get("route"), "path", "static"),
+                        "duration_ms": round((perf_counter() - start) * 1000, 2),
+                    }
+                )
+            )
+
+    app.mount("/", StaticFiles(directory=console, html=True))
+    return app
+
+
+if __name__ == "__main__":
+    uvicorn.run(build(), host="127.0.0.1", port=8000, access_log=False)
