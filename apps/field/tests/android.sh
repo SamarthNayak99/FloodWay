@@ -10,7 +10,47 @@ export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools
 image="system-images;android-35;google_apis;x86_64"
 sdkmanager "platform-tools" "emulator" "$image" "platforms;android-36" "build-tools;36.0.0"
 emulator -accel-check
-echo no | avdmanager create avd --name field_test --package "$image"
+export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+avdmanager create avd --name field_test --package "$image" --device pixel_6 <<<no
+
+echo "Starting Android emulator with KVM and software graphics"
+emulator -version
+df -h "$ANDROID_AVD_HOME"
+adb start-server
+export ANDROID_SERIAL=emulator-5554
+boot_log="$RUNNER_TEMP/emulator.log"
+emulator -avd field_test -port 5554 -no-window -no-audio -no-boot-anim \
+  -no-snapshot -gpu software -accel on -memory 2048 -cores 2 \
+  -camera-back none -camera-front none -partition-size 2048 >"$boot_log" 2>&1 &
+emulator_pid=$!
+trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+
+boot_failure() {
+  echo "::error::$1"
+  timeout 10 adb devices -l || true
+  df -h "$ANDROID_AVD_HOME"
+  # Only show startup diagnostics, before any test credentials exist.
+  tail -n 80 "$boot_log" | grep -Eiv 'token|secret|password|auth|cookie|private|credential|jwt|key' | sed 's/^/emulator: /' || true
+  exit 1
+}
+
+deadline=$((SECONDS + 300))
+state=""
+while true; do
+  kill -0 "$emulator_pid" 2>/dev/null || boot_failure "Emulator exited before boot"
+  (( SECONDS < deadline )) || boot_failure "Timed out waiting for Android boot"
+  current=$(timeout 8 adb get-state 2>/dev/null || true)
+  if [[ "$state" != "$current" ]]; then
+    echo "ADB state: ${current:-unavailable}"
+    state=$current
+  fi
+  if [[ "$state" == device ]] && timeout 8 adb shell getprop sys.boot_completed | grep -q '^1'; then
+    break
+  fi
+  sleep 3
+done
+echo "Android boot complete. Building the x86_64 release APK."
 
 (
   cd apps/field
@@ -29,12 +69,7 @@ XML
   NODE_ENV=production ./gradlew --no-daemon --max-workers=2 -PreactNativeArchitectures=x86_64 :app:assembleRelease
 )
 
-export ANDROID_SERIAL=emulator-5554
-emulator @field_test -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on -memory 3072 >"$RUNNER_TEMP/emulator.log" 2>&1 &
-emulator_pid=$!
-trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
-timeout 180 adb wait-for-device
-timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
+echo "APK built. Installing the app and starting the field exercise."
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
 adb shell wm size 1080x3200
