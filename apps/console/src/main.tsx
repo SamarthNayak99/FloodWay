@@ -142,6 +142,7 @@ function App() {
     return () => controller.abort();
   }, []);
   const activeView = view ?? (atlas ? "atlas" : "overview");
+  const atlasActive = Boolean(session && atlas && activeView === "atlas");
 
   async function connect(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -166,7 +167,7 @@ function App() {
 
   return (
     <>
-      <header>
+      <header className={atlasActive ? "atlas-app-header" : undefined}>
         <div className="bar">
           <strong>
             <svg
@@ -195,12 +196,8 @@ function App() {
           )}
         </div>
       </header>
-      <aside>
-        {session && activeView === "atlas"
-          ? "Historical satellite observations · Modern roads · Illustrative route"
-          : "Simulated data · Training exercise only"}
-      </aside>
-      <main>
+      {!atlasActive && <aside>Simulated data · Training exercise only</aside>}
+      <main className={atlasActive ? "atlas-app-main" : undefined}>
         {session ? (
           <>
             <nav aria-label="Console views">

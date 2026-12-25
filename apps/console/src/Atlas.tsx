@@ -38,7 +38,7 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
   const initial = manifest.optical ? "optical" : "after";
 
   function fit() {
-    map.current?.fitBounds(manifest.bounds, { padding: 48, duration: 350 });
+    map.current?.fitBounds(manifest.bounds, { padding: 18, duration: 350 });
   }
 
   useEffect(() => {
@@ -53,7 +53,7 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
       instance = new LibreMap({
         container: host.current!,
         bounds: manifest.bounds,
-        fitBoundsOptions: { padding: 48, duration: 0 },
+        fitBoundsOptions: { padding: 18, duration: 0 },
         minZoom: 9,
         maxZoom: 17,
         renderWorldCopies: false,
@@ -78,7 +78,7 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
             {
               id: "background",
               type: "background",
-              paint: { "background-color": "#101d24" },
+              paint: { "background-color": "#192824" },
             },
             {
               id: "imagery",
@@ -90,7 +90,7 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
               id: "water",
               type: "raster",
               source: "water",
-              paint: { "raster-opacity": 0.76, "raster-fade-duration": 0 },
+              paint: { "raster-opacity": 0.58, "raster-fade-duration": 0 },
             },
             {
               id: "roads",
@@ -133,7 +133,7 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
                     layout: { "line-cap": "round", "line-join": "round" },
                     paint: {
                       "line-color": "#102324",
-                      "line-width": 9,
+                      "line-width": 6.5,
                       "line-opacity": 0.94,
                     },
                   },
@@ -142,7 +142,7 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
                     type: "line",
                     source: "route",
                     layout: { "line-cap": "round", "line-join": "round" },
-                    paint: { "line-color": "#ffbf59", "line-width": 4.5 },
+                    paint: { "line-color": "#ffbf59", "line-width": 3.6 },
                   },
                 ] as const)
               : []),
@@ -209,13 +209,40 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
     });
   }, [ready, water, roads, route]);
 
+  const scenes: { id: Scene; name: string; source: string; date: string }[] = [
+    ...(manifest.optical
+      ? [
+          {
+            id: "optical" as const,
+            name: "Natural color",
+            source: "Sentinel-2",
+            date: manifest.optical.date,
+          },
+        ]
+      : []),
+    {
+      id: "before",
+      name: "Reference radar",
+      source: "Sentinel-1 VV",
+      date: "2018-07-28",
+    },
+    {
+      id: "after",
+      name: "Flood event",
+      source: "Sentinel-1 VV",
+      date: "2018-08-21",
+    },
+  ];
+  const selected = scenes.find((item) => item.id === scene)!;
+
   return (
     <article className="sat-atlas">
       <div className="sat-atlas-heading">
         <div>
-          <small>Earth observation / Kerala, India</small>
           <h1>Kuttanad Flood Atlas</h1>
-          <p>August 2018 flood · Retrospective satellite and road study</p>
+          <p>
+            Kerala, India <span aria-hidden="true">/</span> August 2018 flood
+          </p>
         </div>
         <button className="atlas-fit" onClick={fit} disabled={!ready}>
           Fit study area
@@ -223,26 +250,27 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
       </div>
       <div className="atlas-grid">
         <div className="atlas-map-panel">
-          <div
-            className="atlas-map"
-            ref={host}
-            role="region"
-            aria-label="Kuttanad satellite map"
-            data-ready={ready}
-          />
-          <div className="atlas-map-tag">
-            {scene === "optical"
-              ? "SENTINEL‑2 · NATURAL COLOR"
-              : "SENTINEL‑1 · VV RADAR"}
+          <div className="atlas-canvas">
+            <div
+              className="atlas-map"
+              ref={host}
+              role="region"
+              aria-label="Kuttanad satellite map"
+              data-ready={ready}
+            />
+            <div className="atlas-map-tag">
+              <strong>{selected.source}</strong>
+              <time dateTime={selected.date}>{selected.date}</time>
+            </div>
+            {error && (
+              <p className="atlas-error" role="alert">
+                {error}
+              </p>
+            )}
           </div>
-          {error && (
-            <p className="atlas-error" role="alert">
-              {error}
-            </p>
-          )}
           <p className="atlas-attribution">
-            Contains modified Copernicus Sentinel data · Microsoft Planetary
-            Computer · EC JRC/Google water history ·{" "}
+            Modified Copernicus Sentinel data via Microsoft Planetary Computer ·
+            EC JRC/Google water history ·{" "}
             <a
               href="https://www.openstreetmap.org/copyright"
               target="_blank"
@@ -253,77 +281,84 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
           </p>
         </div>
         <div className="atlas-panel">
-          <small>Map controls</small>
-          <h2>Imagery</h2>
-          <div className="atlas-scenes" aria-label="Satellite scene">
-            {manifest.optical && (
-              <button
-                aria-pressed={scene === "optical"}
-                onClick={() => setScene("optical")}
-              >
-                <strong>Natural color</strong>
-                <span>Sentinel‑2 · {manifest.optical.date}</span>
-              </button>
-            )}
-            <button
-              aria-pressed={scene === "before"}
-              onClick={() => setScene("before")}
-            >
-              <strong>Reference radar</strong>
-              <span>Sentinel‑1 · 28 Jul 2018</span>
-            </button>
-            <button
-              aria-pressed={scene === "after"}
-              onClick={() => setScene("after")}
-            >
-              <strong>Flood event</strong>
-              <span>Sentinel‑1 · 21 Aug 2018</span>
-            </button>
+          <div className="atlas-panel-group">
+            <h2>Imagery</h2>
+            <div className="atlas-scenes" aria-label="Satellite scene">
+              {scenes.map((item) => (
+                <button
+                  key={item.id}
+                  aria-pressed={scene === item.id}
+                  onClick={() => setScene(item.id)}
+                >
+                  <strong>{item.name}</strong>
+                  <span>
+                    {item.source} · {item.date}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
-          <h2>Overlays</h2>
-          <label className="atlas-toggle">
-            <input
-              type="checkbox"
-              checked={water}
-              onChange={(event) => showWater(event.target.checked)}
-            />
-            <i className="atlas-swatch atlas-swatch-water" />
-            Potential new water · 21 Aug vs 28 Jul 2018
-          </label>
-          <label className="atlas-toggle">
-            <input
-              type="checkbox"
-              checked={roads}
-              onChange={(event) => showRoads(event.target.checked)}
-            />
-            <i className="atlas-swatch atlas-swatch-roads" />
-            OpenStreetMap roads
-          </label>
-          {manifest.route && (
-            <>
+          <div className="atlas-panel-group">
+            <h2>Map layers</h2>
+            <label className="atlas-toggle">
+              <i
+                className="atlas-swatch atlas-swatch-water"
+                aria-hidden="true"
+              />
+              <span>
+                Potential new water
+                <span className="atlas-meta">21 Aug vs 28 Jul 2018</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={water}
+                onChange={(event) => showWater(event.target.checked)}
+              />
+            </label>
+            <label className="atlas-toggle">
+              <i
+                className="atlas-swatch atlas-swatch-roads"
+                aria-hidden="true"
+              />
+              <span>OpenStreetMap roads</span>
+              <input
+                type="checkbox"
+                checked={roads}
+                onChange={(event) => showRoads(event.target.checked)}
+              />
+            </label>
+            {manifest.route && (
               <label className="atlas-toggle">
+                <i
+                  className="atlas-swatch atlas-swatch-route"
+                  aria-hidden="true"
+                />
+                <span>Illustrative route</span>
                 <input
                   type="checkbox"
                   checked={route}
                   onChange={(event) => showRoute(event.target.checked)}
                 />
-                <i className="atlas-swatch atlas-swatch-route" />
-                Illustrative route
               </label>
-              <div className="atlas-route-card">
-                <small>OSM network path · A → B</small>
-                <strong>
-                  {(manifest.route.length_m / 1000).toFixed(1)} km
-                </strong>
-                <span>Mapped road geometry · Access unverified</span>
-              </div>
-            </>
+            )}
+          </div>
+          {manifest.route && (
+            <div className="atlas-panel-group atlas-route-card">
+              <h2>Route A to B</h2>
+              <p className="atlas-distance">
+                {(manifest.route.length_m / 1000).toFixed(1)} <span>km</span>
+              </p>
+              <p>Mapped road distance · Passability unverified</p>
+            </div>
           )}
-          <p className="atlas-caveat">
-            Modern roads, historical flood. Water candidates come from radar
-            change detection. Road passability requires independent field
-            evidence.
-          </p>
+          <details className="atlas-panel-group atlas-notes">
+            <summary>Data and limits</summary>
+            <p>
+              The road network is a modern OpenStreetMap extract. The potential
+              new water layer estimates change between the two historical radar
+              scenes. Field evidence is required to verify access.
+            </p>
+          </details>
         </div>
       </div>
     </article>
