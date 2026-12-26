@@ -395,4 +395,20 @@ test("switches atlas regions and rejects routes from a different data version", 
   await expect(
     page.getByText("Unknown radar coverage", { exact: true }),
   ).toBeVisible();
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download GeoJSON" }).click();
+  const file = await pending;
+  expect(file.suggestedFilename()).toBe("floodway-guwahati-route.geojson");
+  const raw = await readFile(await file.path(), "utf8");
+  expect(raw).not.toContain("local-fixture");
+  expect(JSON.parse(raw)).toMatchObject({
+    geometry: { type: "LineString", coordinates: anchor(bounds[1]) },
+    properties: {
+      region: "guwahati",
+      dataset_version: "dataset-1",
+      verified: false,
+      unknown_radar_m: 8700,
+      potential_new_water_m: null,
+    },
+  });
 });

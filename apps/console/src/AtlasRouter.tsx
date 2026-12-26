@@ -148,6 +148,39 @@ export default function AtlasRouter({
   }
 
   const route = result?.[choice];
+
+  function downloadRoute() {
+    if (!route || !result) return;
+    const documentRoute = {
+      type: "Feature",
+      geometry: { type: "LineString", coordinates: route.coordinates },
+      properties: {
+        region: result.region ?? "kuttanad",
+        dataset_version: result.dataset_version ?? null,
+        option: choice,
+        verified: false,
+        distance_m: route.distance_m,
+        potential_new_water_m: radar ? route.flood_m : null,
+        prior_water_m: radar ? route.prior_m : null,
+        unknown_radar_m: route.unknown_m,
+        origin_offset_m: result.origin_offset_m,
+        destination_offset_m: result.destination_offset_m,
+        attribution:
+          "© OpenStreetMap contributors. See https://www.openstreetmap.org/copyright",
+      },
+    };
+    const url = URL.createObjectURL(
+      new Blob([JSON.stringify(documentRoute, null, 2)], {
+        type: "application/geo+json",
+      }),
+    );
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `floodway-${result.region ?? "kuttanad"}-route.geojson`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   return (
     <div className="atlas-panel-group atlas-routing">
       <h2>Plan a route</h2>
@@ -247,6 +280,13 @@ export default function AtlasRouter({
               : "No paired radar observations."}{" "}
             Passability is unverified.
           </p>
+          <button
+            type="button"
+            className="atlas-export"
+            onClick={downloadRoute}
+          >
+            Download GeoJSON
+          </button>
         </div>
       )}
     </div>
