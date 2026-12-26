@@ -4,31 +4,51 @@ import {
   Marker,
   NavigationControl,
   ScaleControl,
+  type GeoJSONSource,
   type ImageSource,
   setWorkerUrl,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import "./atlas.css";
+import RoutePlanner, { type Coordinate, type Route } from "./AtlasRouter";
 
 setWorkerUrl(workerUrl);
 
 const asset = "/atlas-data/";
-type Coordinate = [number, number];
 type Scene = "optical" | "before" | "after";
 export type AtlasManifest = {
+  routing?: boolean;
   bounds: [number, number, number, number];
   route?: { length_m: number; from: Coordinate; to: Coordinate };
   optical?: { date: string; attribution: string };
 };
 
-export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
+export default function Atlas({
+  manifest,
+  token,
+}: {
+  manifest: AtlasManifest;
+  token: string;
+}) {
   const [scene, setScene] = useState<Scene>(
     manifest.optical ? "optical" : "after",
   );
   const [water, showWater] = useState(true);
   const [roads, showRoads] = useState(true);
-  const [route, showRoute] = useState(Boolean(manifest.route));
+  const [route, showRoute] = useState(true);
+  const [planned, setPlanned] = useState<Route | null>();
+  const [picking, setPicking] = useState<"start" | "end" | null>(null);
+  const [picked, setPicked] = useState<{
+    endpoint: "start" | "end";
+    point: Coordinate;
+  }>();
+  const from =
+    planned?.coordinates[0] ??
+    (planned === undefined ? manifest.route?.from : undefined);
+  const to =
+    planned?.coordinates.at(-1) ??
+    (planned === undefined ? manifest.route?.to : undefined);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
   const host = useRef<HTMLDivElement>(null);
@@ -70,8 +90,13 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
             },
             water: { type: "image", url: asset + "water.png", coordinates },
             roads: { type: "geojson", data: asset + "roads.geojson" },
-            ...(manifest.route
-              ? { route: { type: "geojson", data: asset + "route.geojson" } }
+            ...(manifest.route || manifest.routing
+              ? {
+                  route: {
+                    type: "geojson",
+                    data: { type: "FeatureCollection", features: [] },
+                  },
+                }
               : {}),
           },
           layers: [
@@ -124,7 +149,7 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
                 ],
               },
             },
-            ...(manifest.route
+            ...(manifest.route || manifest.routing
               ? ([
                   {
                     id: "route-outline",
@@ -164,16 +189,6 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
     );
     instance.once("load", () => {
       setReady(true);
-      if (!manifest.route) return;
-      endpoints.current = [manifest.route.from, manifest.route.to].map(
-        (coords, index) => {
-          const element = document.createElement("div");
-          element.className = "atlas-endpoint";
-          element.textContent = index === 0 ? "A" : "B";
-          element.setAttribute("aria-hidden", "true");
-          return new Marker({ element }).setLngLat(coords).addTo(instance);
-        },
-      );
     });
     return () => {
       endpoints.current.forEach((marker) => marker.remove());
@@ -208,6 +223,63 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
       marker.getElement().hidden = !route;
     });
   }, [ready, water, roads, route]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (!ready || !instance || !picking) return;
+    const canvas = instance.getCanvas();
+    canvas.style.cursor = "crosshair";
+    if (window.matchMedia("(max-width: 780px)").matches)
+      host.current?.scrollIntoView({ block: "center" });
+    const select = (event: { lngLat: { lng: number; lat: number } }) => {
+      setPicked({
+        endpoint: picking,
+        point: [event.lngLat.lng, event.lngLat.lat],
+      });
+      setPicking(null);
+    };
+    instance.on("click", select);
+    return () => {
+      canvas.style.cursor = "";
+      instance.off("click", select);
+    };
+  }, [ready, picking]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (!ready || !instance) return;
+    const source = instance.getSource("route") as GeoJSONSource | undefined;
+    if (source) {
+      if (planned === undefined && manifest.route)
+        source.setData(asset + "route.geojson");
+      else
+        source.setData({
+          type: "FeatureCollection",
+          features: planned
+            ? [
+                {
+                  type: "Feature",
+                  properties: {},
+                  geometry: {
+                    type: "LineString",
+                    coordinates: planned.coordinates,
+                  },
+                },
+              ]
+            : [],
+        });
+    }
+    endpoints.current.forEach((marker) => marker.remove());
+    endpoints.current = [from, to].flatMap((coords, index) => {
+      if (!coords) return [];
+      const element = document.createElement("div");
+      element.className = "atlas-endpoint";
+      element.textContent = index === 0 ? "A" : "B";
+      element.setAttribute("aria-hidden", "true");
+      element.hidden = !route;
+      return [new Marker({ element }).setLngLat(coords).addTo(instance)];
+    });
+  }, [ready, manifest.route, planned, from, to, route]);
 
   const scenes: { id: Scene; name: string; source: string; date: string }[] = [
     ...(manifest.optical
@@ -281,6 +353,17 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
           </p>
         </div>
         <div className="atlas-panel">
+          {manifest.routing && (
+            <RoutePlanner
+              token={token}
+              from={manifest.route?.from}
+              to={manifest.route?.to}
+              picking={picking}
+              setPicking={setPicking}
+              picked={picked}
+              onRoute={setPlanned}
+            />
+          )}
           <div className="atlas-panel-group">
             <h2>Imagery</h2>
             <div className="atlas-scenes" aria-label="Satellite scene">
@@ -327,13 +410,13 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
                 onChange={(event) => showRoads(event.target.checked)}
               />
             </label>
-            {manifest.route && (
+            {(manifest.route || manifest.routing) && (
               <label className="atlas-toggle">
                 <i
                   className="atlas-swatch atlas-swatch-route"
                   aria-hidden="true"
                 />
-                <span>Illustrative route</span>
+                <span>Show route</span>
                 <input
                   type="checkbox"
                   checked={route}
@@ -342,7 +425,7 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
               </label>
             )}
           </div>
-          {manifest.route && (
+          {manifest.route && planned === undefined && (
             <div className="atlas-panel-group atlas-route-card">
               <h2>Route A to B</h2>
               <p className="atlas-distance">
@@ -354,9 +437,12 @@ export default function Atlas({ manifest }: { manifest: AtlasManifest }) {
           <details className="atlas-panel-group atlas-notes">
             <summary>Data and limits</summary>
             <p>
-              The road network is a modern OpenStreetMap extract. The potential
-              new water layer estimates change between the two historical radar
-              scenes. Field evidence is required to verify access.
+              The modern OpenStreetMap extract models direction and tagged
+              access. Turn restrictions, bridge clearance and current access are
+              not verified. Distances sum WGS84 road segments. Exposure lengths
+              sample the radar grid about every 8 m. The potential new water
+              layer estimates change between the two historical radar scenes.
+              Field evidence is required to verify access.
             </p>
           </details>
         </div>

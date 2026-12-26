@@ -16,6 +16,7 @@ from rasterio.warp import Resampling, reproject, transform_bounds
 from shapely.geometry import LineString
 
 from packages.earth.manifest import STUDY
+from packages.geo.atlas_routing import write_network
 from packages.geo.roads import area, project
 
 WIDTH, HEIGHT = 1103, 1118
@@ -113,7 +114,7 @@ def save_geo(path, features):
     )
 
 
-def network(osm, output):
+def network(osm, output, radar):
     raw = (osm / "merged.json").read_bytes()
     info = json.loads((osm / "provenance.json").read_text())
     if sha256(raw).hexdigest() != info["merged_sha256"]:
@@ -156,8 +157,12 @@ def network(osm, output):
         direction = t.get(
             "oneway", "yes" if t.get("junction") == "roundabout" else "no"
         )
+        if direction in {"reversible", "alternating"}:
+            continue
         for a, b in pairwise(ids):
-            if not area.contains(LineString([points[a], points[b]])):
+            if points[a] == points[b] or not area.contains(
+                LineString([points[a], points[b]])
+            ):
                 continue
             length = dist(project(*points[a]), project(*points[b]))
             if direction != "-1":
@@ -165,6 +170,7 @@ def network(osm, output):
             if direction not in {"yes", "true", "1"}:
                 graph.add_edge(b, a, weight=length)
     save_geo(output / "roads.geojson", roads)
+    write_network(graph, points, radar, output / "network.json")
     # Choose connected illustrative endpoints without inventing off-road links.
     for node in list(graph):
         xy = project(*points[node])
@@ -186,6 +192,7 @@ def network(osm, output):
         "Modern extract. No historical road status or truck suitability established."
     )
     return {
+        "routing": True,
         "roads": info,
         "route": {
             "from": coords[0],
@@ -199,7 +206,10 @@ def network(osm, output):
 
 def build(real, osm, output, optical=None):
     output.mkdir(parents=True, exist_ok=True)
-    metadata = {**rasters(real, output, optical), **network(osm, output)}
+    metadata = {
+        **rasters(real, output, optical),
+        **network(osm, output, real / "retrospective.tif"),
+    }
     (output / "manifest.json").write_text(
         json.dumps(metadata, indent=2, ensure_ascii=False) + "\n"
     )

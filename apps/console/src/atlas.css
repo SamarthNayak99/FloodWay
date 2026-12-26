@@ -326,3 +326,76 @@
     min-height: 44px;
   }
 }
+
+.atlas-routing form {
+  margin: 0;
+}
+.atlas-route-field {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 6px;
+  margin-bottom: 8px;
+}
+.atlas-route-field label {
+  font-size: 0.76rem;
+}
+.atlas-route-field button,
+.atlas-route-choices button {
+  background: #f7faf9;
+  color: #285447;
+  border: 1px solid #c8d7d3;
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: 0.72rem;
+}
+.atlas-route-field button[aria-pressed="true"],
+.atlas-route-choices button[aria-pressed="true"] {
+  background: #e1f1e9;
+  border-color: #569680;
+}
+.atlas-route-field input {
+  grid-column: 1 / -1;
+  border: 1px solid #c8d4d9;
+  border-radius: 4px;
+  padding: 6px 8px;
+  margin: 0;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+.atlas-routing .atlas-calculate {
+  padding: 7px;
+  font-size: 0.8rem;
+}
+.atlas-route-choices {
+  display: grid;
+  gap: 4px;
+  margin-top: 10px;
+}
+.atlas-route-choices button {
+  text-align: left;
+  padding: 6px 8px;
+}
+.atlas-routing p {
+  font-size: 0.74rem;
+  margin: 6px 0;
+}
+.atlas-route-results dl {
+  grid-template-columns: 1fr;
+  display: grid;
+  border: 0;
+  box-shadow: none;
+  margin: 6px 0;
+}
+.atlas-route-results dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 0;
+}
+.atlas-route-results dl dt,
+.atlas-route-results dl dd {
+  margin: 0;
+  font-size: 0.73rem;
+  font-weight: 560;
+}

@@ -230,7 +230,7 @@ function App() {
             </nav>
             {activeView === "atlas" && atlas ? (
               <Suspense fallback={<p>Preparing satellite atlas…</p>}>
-                <Atlas manifest={atlas} />
+                <Atlas manifest={atlas} token={session.token} />
               </Suspense>
             ) : activeView === "analysis" ? (
               <AnalysisView key={session.district.version} {...session} />
