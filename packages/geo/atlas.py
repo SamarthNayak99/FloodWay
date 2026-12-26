@@ -11,13 +11,13 @@ import networkx as nx
 import numpy as np
 import rasterio
 from PIL import Image
+from pyproj import Transformer
 from rasterio.transform import from_bounds
 from rasterio.warp import Resampling, reproject, transform_bounds
-from shapely.geometry import LineString
+from shapely.geometry import LineString, box
 
 from packages.earth.manifest import STUDY
 from packages.geo.atlas_routing import write_network
-from packages.geo.roads import area, project
 
 WIDTH, HEIGHT = 1103, 1118
 GRID = from_bounds(*transform_bounds(4326, 3857, *STUDY), WIDTH, HEIGHT)
@@ -114,7 +114,18 @@ def save_geo(path, features):
     )
 
 
-def network(osm, output, radar):
+def network(
+    osm,
+    output,
+    radar,
+    *,
+    bounds=STUDY,
+    projected_crs=32643,
+    origin=(76.372, 9.43),
+    destination=(76.45, 9.43),
+):
+    project = Transformer.from_crs(4326, projected_crs, always_xy=True).transform
+    area = box(*bounds)
     raw = (osm / "merged.json").read_bytes()
     info = json.loads((osm / "provenance.json").read_text())
     if sha256(raw).hexdigest() != info["merged_sha256"]:
@@ -174,8 +185,8 @@ def network(osm, output, radar):
     # Choose connected illustrative endpoints without inventing off-road links.
     for node in list(graph):
         xy = project(*points[node])
-        graph.add_edge("origin", node, weight=10 * dist(xy, project(76.372, 9.43)))
-        graph.add_edge(node, "goal", weight=10 * dist(xy, project(76.45, 9.43)))
+        graph.add_edge("origin", node, weight=10 * dist(xy, project(*origin)))
+        graph.add_edge(node, "goal", weight=10 * dist(xy, project(*destination)))
     route = nx.shortest_path(graph, "origin", "goal", weight="weight")[1:-1]
     if len(route) < 2:
         raise ValueError("No connected illustration")

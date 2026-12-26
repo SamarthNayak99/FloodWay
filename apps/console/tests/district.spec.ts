@@ -302,3 +302,97 @@ test("warning history includes field and imported evidence without a radar layer
   await expect(rows.nth(1)).toContainText(report.captured_at);
   await expect(rows.nth(1)).toContainText("15 min old");
 });
+
+test("switches atlas regions and rejects routes from a different data version", async ({
+  page,
+}) => {
+  const regions = [
+    { id: "kuttanad", name: "Kuttanad", state: "Kerala" },
+    { id: "guwahati", name: "Guwahati", state: "Assam" },
+  ];
+  const bounds: [number, number, number, number][] = [
+    [76.36, 9.38, 76.46, 9.48],
+    [91.68, 26.12, 91.77, 26.2],
+  ];
+  const anchor = ([west, south, east, north]: (typeof bounds)[number]) => [
+    [west + 0.01, south + 0.01],
+    [east - 0.01, north - 0.01],
+  ];
+  const image = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7ioAAAAASUVORK5CYII=",
+    "base64",
+  );
+  await page.route("**/v1/district", (route) =>
+    route.fulfill({ json: district }),
+  );
+  await page.route("**/atlas-catalog", (route) =>
+    route.fulfill({ json: { regions } }),
+  );
+  await page.route("**/atlas-data/**", (route) => {
+    const parts = new URL(route.request().url()).pathname.split("/");
+    const index = regions.findIndex((item) => item.id === parts[2]);
+    const [from, to] = anchor(bounds[index]);
+    if (parts[3] === "manifest.json") {
+      return route.fulfill({
+        json: {
+          ...regions[index],
+          bounds: bounds[index],
+          dataset_version: "dataset-" + index,
+          routing: true,
+          optical: { date: "2025-03-06" },
+          route: { from, to, length_m: 8700 },
+        },
+      });
+    }
+    if (parts[3] === "optical.png")
+      return route.fulfill({ contentType: "image/png", body: image });
+    return route.fulfill({ json: { type: "FeatureCollection", features: [] } });
+  });
+  let stale = false;
+  await page.route("**/atlas-route?*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const region = params.get("region");
+    const index = regions.findIndex((item) => item.id === region);
+    expect(route.request().headers().authorization).toBe(
+      "Bearer local-fixture",
+    );
+    expect(Number(params.get("start_lon"))).toBeGreaterThan(bounds[index][0]);
+    return route.fulfill({
+      json: {
+        region,
+        dataset_version: stale ? "old" : "dataset-" + index,
+        verified: false,
+        origin_offset_m: 0,
+        destination_offset_m: 0,
+        shortest: {
+          coordinates: anchor(bounds[index]),
+          distance_m: 8700,
+          flood_m: 0,
+          prior_m: 0,
+          unknown_m: 8700,
+        },
+        screened: null,
+      },
+    });
+  });
+
+  await open(page);
+  await expect(page.getByRole("heading", { name: "Kuttanad" })).toBeVisible();
+  await page.getByRole("button", { name: "Calculate routes" }).click();
+  await expect(
+    page.getByRole("button", { name: "Shortest · 8.70 km" }),
+  ).toBeVisible();
+
+  await page.getByLabel("Study area").selectOption("guwahati");
+  await expect(page.getByRole("heading", { name: "Guwahati" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Shortest/ })).toHaveCount(0);
+  stale = true;
+  await page.getByRole("button", { name: "Calculate routes" }).click();
+  await expect(page.getByText(/Map data changed/)).toBeVisible();
+  stale = false;
+  await page.getByRole("button", { name: "Calculate routes" }).click();
+  await expect(page.getByText("Unavailable", { exact: true })).toHaveCount(2);
+  await expect(
+    page.getByText("Unknown radar coverage", { exact: true }),
+  ).toBeVisible();
+});

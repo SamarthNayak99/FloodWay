@@ -5,7 +5,7 @@ import "./styles.css";
 import Desk from "./Desk";
 import AnalysisView from "./AnalysisView";
 
-import type { AtlasManifest } from "./Atlas";
+import type { AtlasManifest, AtlasRegion } from "./Atlas";
 
 const Atlas = lazy(() => import("./Atlas"));
 const StudyMap = lazy(() => import("./StudyMap"));
@@ -113,7 +113,13 @@ function App() {
   const [view, setView] = useState<
     "atlas" | "overview" | "desk" | "analysis"
   >();
-  const [atlas, setAtlas] = useState<AtlasManifest>();
+  const [selection, setSelection] = useState<{
+    region: string;
+    manifest: AtlasManifest;
+  }>();
+  const [regions, setRegions] = useState<AtlasRegion[]>([]);
+  const [region, setRegion] = useState("");
+  const [atlasIssue, setAtlasIssue] = useState("");
   const [session, setSession] = useState<{
     district: District;
     token: string;
@@ -123,26 +129,57 @@ function App() {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/atlas-data/manifest.json", { signal: controller.signal })
-      .then((response) => {
+    fetch("/atlas-catalog", { signal: controller.signal })
+      .then(async (response) => {
+        if (
+          response.ok &&
+          response.headers.get("content-type")?.includes("application/json")
+        ) {
+          const data: { regions?: AtlasRegion[] } = await response.json();
+          if (!controller.signal.aborted && data.regions?.length) {
+            setRegions(data.regions);
+            setRegion(data.regions[0].id);
+            return;
+          }
+        }
+        if (!controller.signal.aborted) setRegion("legacy");
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setRegion("legacy");
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!region) return;
+    const controller = new AbortController();
+    setAtlasIssue("");
+
+    const url =
+      "/atlas-data/" +
+      (region === "legacy" ? "" : encodeURIComponent(region) + "/") +
+      "manifest.json";
+    fetch(url, { signal: controller.signal })
+      .then(async (response) => {
         if (
           !response.ok ||
           !response.headers.get("content-type")?.includes("application/json")
         )
-          return;
-        return response.json() as Promise<AtlasManifest>;
-      })
-      .then((data) => {
-        if (!controller.signal.aborted && data?.bounds?.length === 4)
-          setAtlas(data);
+          throw new Error("Atlas data is unavailable for this area.");
+        const data = (await response.json()) as AtlasManifest;
+        if (data.bounds?.length !== 4) throw new Error("Invalid map extent.");
+        if (!controller.signal.aborted)
+          setSelection({ region, manifest: data });
       })
       .catch(() => {
-        /* The simulation also works without a geographic data pack. */
+        if (!controller.signal.aborted && region !== "legacy")
+          setAtlasIssue("This regional data pack could not load.");
       });
     return () => controller.abort();
-  }, []);
-  const activeView = view ?? (atlas ? "atlas" : "overview");
-  const atlasActive = Boolean(session && atlas && activeView === "atlas");
+  }, [region]);
+  const atlas = selection?.region === region ? selection.manifest : undefined;
+  const activeView = view ?? (atlas || regions.length ? "atlas" : "overview");
+  const atlasActive = Boolean(session && activeView === "atlas");
 
   async function connect(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -201,7 +238,7 @@ function App() {
         {session ? (
           <>
             <nav aria-label="Console views">
-              {atlas && (
+              {(atlas || regions.length > 0) && (
                 <button
                   aria-pressed={activeView === "atlas"}
                   onClick={() => setView("atlas")}
@@ -228,10 +265,40 @@ function App() {
                 Analysis
               </button>
             </nav>
-            {activeView === "atlas" && atlas ? (
-              <Suspense fallback={<p>Preparing satellite atlas…</p>}>
-                <Atlas manifest={atlas} token={session.token} />
-              </Suspense>
+            {activeView === "atlas" ? (
+              atlas ? (
+                <Suspense fallback={<p>Preparing satellite atlas…</p>}>
+                  <Atlas
+                    key={region}
+                    manifest={atlas}
+                    token={session.token}
+                    regions={regions}
+                    region={region}
+                    onRegion={setRegion}
+                  />
+                </Suspense>
+              ) : (
+                <div className="atlas-load">
+                  <p role={atlasIssue ? "alert" : "status"}>
+                    {atlasIssue || "Loading study area…"}
+                  </p>
+                  {atlasIssue && (
+                    <label>
+                      Study area{" "}
+                      <select
+                        value={region}
+                        onChange={(event) => setRegion(event.target.value)}
+                      >
+                        {regions.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.name}, {item.state}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </div>
+              )
             ) : activeView === "analysis" ? (
               <AnalysisView key={session.district.version} {...session} />
             ) : activeView === "desk" ? (

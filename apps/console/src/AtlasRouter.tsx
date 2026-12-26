@@ -9,6 +9,8 @@ export type Route = {
   unknown_m: number;
 };
 type RouteResult = {
+  region?: string;
+  dataset_version?: string;
   origin: Coordinate;
   destination: Coordinate;
   origin_offset_m: number;
@@ -20,7 +22,11 @@ type Endpoint = "start" | "end";
 const formatPoint = ([lon, lat]: Coordinate) =>
   [lon.toFixed(6), lat.toFixed(6)].join(", ");
 const length = (m: number) =>
-  m >= 1000 ? (m / 1000).toFixed(2) + " km" : m + " m";
+  m > 0 && m < 1
+    ? "<1 m"
+    : m >= 1000
+      ? (m / 1000).toFixed(2) + " km"
+      : Math.round(m) + " m";
 const parsePoint = (text: string): Coordinate => {
   const values = text.split(",").map((value) => value.trim());
   if (
@@ -34,6 +40,9 @@ const parsePoint = (text: string): Coordinate => {
 
 export default function AtlasRouter({
   token,
+  region,
+  radar,
+  datasetVersion,
   from,
   to,
   picking,
@@ -42,6 +51,9 @@ export default function AtlasRouter({
   onRoute,
 }: {
   token: string;
+  region?: string;
+  radar: boolean;
+  datasetVersion?: string;
   from?: Coordinate;
   to?: Coordinate;
   picking: Endpoint | null;
@@ -99,6 +111,7 @@ export default function AtlasRouter({
         end_lon: String(endLon),
         end_lat: String(endLat),
       });
+      if (region) query.set("region", region);
       const response = await fetch("/atlas-route?" + query, {
         signal: controller.signal,
         headers: { Authorization: "Bearer " + token },
@@ -114,6 +127,13 @@ export default function AtlasRouter({
       }
       const data: RouteResult = await response.json();
       if (controller.signal.aborted) return;
+      if (
+        datasetVersion &&
+        (data.dataset_version !== datasetVersion || data.region !== region)
+      )
+        throw new Error(
+          "Map data changed. Reload this study area before routing.",
+        );
       setResult(data);
       setChoice("shortest");
       onRoute(data.shortest);
@@ -166,6 +186,11 @@ export default function AtlasRouter({
       {error && <p role="alert">{error}</p>}
       {result && route && (
         <div className="atlas-route-results" aria-live="polite">
+          <div className="atlas-result-summary">
+            <span>Road distance</span>
+            <strong>{length(route.distance_m)}</strong>
+            <span>Passability unverified</span>
+          </div>
           <div className="atlas-route-choices" aria-label="Route options">
             <button
               aria-pressed={choice === "shortest"}
@@ -176,26 +201,29 @@ export default function AtlasRouter({
             >
               Shortest · {length(result.shortest.distance_m)}
             </button>
-            {result.screened && (
-              <button
-                aria-pressed={choice === "screened"}
-                onClick={() => {
-                  setChoice("screened");
-                  onRoute(result.screened);
-                }}
-              >
-                Radar-screened · {length(result.screened.distance_m)}
-              </button>
-            )}
+            {result.screened &&
+              (result.screened.distance_m !== result.shortest.distance_m ||
+                JSON.stringify(result.screened.coordinates) !==
+                  JSON.stringify(result.shortest.coordinates)) && (
+                <button
+                  aria-pressed={choice === "screened"}
+                  onClick={() => {
+                    setChoice("screened");
+                    onRoute(result.screened);
+                  }}
+                >
+                  Radar-screened · {length(result.screened.distance_m)}
+                </button>
+              )}
           </div>
           <dl>
             <div>
               <dt>Potential new water</dt>
-              <dd>{length(route.flood_m)}</dd>
+              <dd>{radar ? length(route.flood_m) : "Unavailable"}</dd>
             </div>
             <div>
               <dt>Prior water</dt>
-              <dd>{length(route.prior_m)}</dd>
+              <dd>{radar ? length(route.prior_m) : "Unavailable"}</dd>
             </div>
             <div>
               <dt>Unknown radar coverage</dt>
@@ -207,13 +235,18 @@ export default function AtlasRouter({
             {result.origin_offset_m} m at start, {result.destination_offset_m} m
             at destination. Offsets are excluded from driving distance.
           </p>
-          {!result.screened && (
+          {radar && !result.screened && (
             <p>
               No path avoiding sampled water and unknown coverage was found
               between those road nodes.
             </p>
           )}
-          <p>Historical radar screening only. Passability is unverified.</p>
+          <p>
+            {radar
+              ? "Historical radar screening only."
+              : "No paired radar observations."}{" "}
+            Passability is unverified.
+          </p>
         </div>
       )}
     </div>

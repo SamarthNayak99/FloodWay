@@ -1,0 +1,207 @@
+{
+  "version": 1,
+  "regions": [
+    {
+      "id": "kuttanad",
+      "name": "Kuttanad",
+      "state": "Kerala",
+      "bounds": [
+        76.36,
+        9.38,
+        76.46,
+        9.48
+      ],
+      "projected_crs": 32643,
+      "optical": {
+        "date": "2018-01-29",
+        "captured_at": "2018-01-29T05:10:41.026000Z",
+        "product_id": "S2A_MSIL2A_20180129T051041_R019_T43PFL_20201014T094310",
+        "license": "Copernicus Sentinel Data Terms and Conditions",
+        "attribution": "Contains modified Copernicus Sentinel data 2018, processed by Microsoft Planetary Computer",
+        "sha256": "a1966b8ceef3ac09ec014ac79666a42b43363020904b019b6797481531583ed5",
+        "source": "https://planetarycomputer.microsoft.com/api/data/v1/item/crop/76.36,9.38,76.46,9.48.tif?collection=sentinel-2-l2a&item=S2A_MSIL2A_20180129T051041_R019_T43PFL_20201014T094310&assets=visual"
+      },
+      "roads": [
+        {
+          "bbox": "76.36,9.38,76.41,9.43",
+          "sha256": "1ca1d3f359990faaee61d5101cc1f6296b242ab4284b5b061dad3a2b4be24a7c",
+          "source": "https://api.openstreetmap.org/api/0.6/map.json?bbox=76.36,9.38,76.41,9.43",
+          "license": "ODbL 1.0",
+          "attribution": "© OpenStreetMap contributors",
+          "modern": true
+        },
+        {
+          "bbox": "76.36,9.43,76.41,9.48",
+          "sha256": "41000f31d27ec975538006946ce0152c31876e4cbedffbde5b7fa5689bf44366",
+          "source": "https://api.openstreetmap.org/api/0.6/map.json?bbox=76.36,9.43,76.41,9.48",
+          "license": "ODbL 1.0",
+          "attribution": "© OpenStreetMap contributors",
+          "modern": true
+        },
+        {
+          "bbox": "76.41,9.38,76.46,9.43",
+          "sha256": "2e615d9470b282571331f0f5b9c58d9495df9886ec989e6702f28a19a76e4cd4",
+          "source": "https://api.openstreetmap.org/api/0.6/map.json?bbox=76.41,9.38,76.46,9.43",
+          "license": "ODbL 1.0",
+          "attribution": "© OpenStreetMap contributors",
+          "modern": true
+        },
+        {
+          "bbox": "76.41,9.43,76.46,9.48",
+          "sha256": "0e10ff312e5bd95c7533e58550e951286a66b7cda3e470a63a9e3f231b33a72f",
+          "source": "https://api.openstreetmap.org/api/0.6/map.json?bbox=76.41,9.43,76.46,9.48",
+          "license": "ODbL 1.0",
+          "attribution": "© OpenStreetMap contributors",
+          "modern": true
+        }
+      ],
+      "radar": "retrospective",
+      "approved_assets": {
+        "after.png": "af683710c0c7a8d8344cefe7e7d2a982785d11fb8c236e20f12c7e6b64790267",
+        "before.png": "a920c8a9c22e3abd86649e7f3c8126fbeba48370914c8ff25b8a6ee3b656fb44",
+        "manifest.json": "839b1ddd34d341eb157b88ffc7bc8468c763c22e3b145eab9daf261b2897b187",
+        "network.json": "25cbcc9776a064add8f032acde167eb01c1524aab2e1fc7ad465931db9d9fcff",
+        "optical.png": "1db2cf31e7a8d20e3905d48563c2c6a93baf29796b176ee18e8b820289a391d4",
+        "roads.geojson": "7ca1f79017db9f09e39b691db2048932107737f26446493bf5d68972aa274947",
+        "route.geojson": "df0edecda9c6ffa52ac497bb6d012e7603f7e4515265f8950b95dd95a2048604",
+        "water.png": "05121e10a17ddb8db7ba25dcdae8d1723fd7760fb99e08d7067cef65bb75cd34"
+      }
+    },
+    {
+      "id": "guwahati",
+      "name": "Guwahati",
+      "state": "Assam",
+      "bounds": [
+        91.68,
+        26.12,
+        91.77,
+        26.2
+      ],
+      "projected_crs": 32646,
+      "origin": [
+        91.688,
+        26.159
+      ],
+      "destination": [
+        91.759,
+        26.181
+      ],
+      "optical": {
+        "date": "2025-03-06",
+        "captured_at": "2025-03-06T04:27:09.024000Z",
+        "product_id": "S2B_MSIL2A_20250306T042709_R133_T46RCP_20250306T062707",
+        "source": "https://planetarycomputer.microsoft.com/api/data/v1/item/crop/91.68,26.12,91.77,26.20.tif?collection=sentinel-2-l2a&item=S2B_MSIL2A_20250306T042709_R133_T46RCP_20250306T062707&assets=visual",
+        "sha256": "289dd55ba3d8120c266ea7bcb9d406335fe4e958843436c0587f7fc4d8008d98",
+        "license": "Copernicus Sentinel Data Terms and Conditions",
+        "attribution": "Contains modified Copernicus Sentinel data 2025, processed by Microsoft Planetary Computer"
+      },
+      "roads": [
+        {
+          "bbox": "91.68,26.12,91.725,26.16",
+          "sha256": "a73467665cc483fd9173af1831494e95239ac29b69e37a6e1e69beccfd11b0eb",
+          "source": "https://api.openstreetmap.org/api/0.6/map.json?bbox=91.68,26.12,91.725,26.16",
+          "license": "ODbL 1.0",
+          "attribution": "© OpenStreetMap contributors",
+          "modern": true,
+          "retrieved": "2026-12-26"
+        },
+        {
+          "bbox": "91.725,26.12,91.77,26.16",
+          "sha256": "f733eabe56ab8c41ea37ab2b3ab5a3b20e1e33be3d272be8b8608aeb35892bec",
+          "source": "https://api.openstreetmap.org/api/0.6/map.json?bbox=91.725,26.12,91.77,26.16",
+          "license": "ODbL 1.0",
+          "attribution": "© OpenStreetMap contributors",
+          "modern": true,
+          "retrieved": "2026-12-26"
+        },
+        {
+          "bbox": "91.68,26.16,91.725,26.20",
+          "sha256": "9e4b83a68b6e196a59edbc4100b17b6e5d8f53e88f692b7bd6c25ee92bc0d0d4",
+          "source": "https://api.openstreetmap.org/api/0.6/map.json?bbox=91.68,26.16,91.725,26.20",
+          "license": "ODbL 1.0",
+          "attribution": "© OpenStreetMap contributors",
+          "modern": true,
+          "retrieved": "2026-12-26"
+        },
+        {
+          "bbox": "91.725,26.16,91.77,26.20",
+          "sha256": "53c21900ee6f583fe6320f1c4e5e902d6b3a056bab762db757e4e2e8fb23ed04",
+          "source": "https://api.openstreetmap.org/api/0.6/map.json?bbox=91.725,26.16,91.77,26.20",
+          "license": "ODbL 1.0",
+          "attribution": "© OpenStreetMap contributors",
+          "modern": true,
+          "retrieved": "2026-12-26"
+        }
+      ],
+      "radar": "unknown"
+    },
+    {
+      "id": "chennai",
+      "name": "Chennai",
+      "state": "Tamil Nadu",
+      "bounds": [
+        80.23,
+        13.0,
+        80.27,
+        13.034
+      ],
+      "projected_crs": 32644,
+      "origin": [
+        80.234,
+        13.026
+      ],
+      "destination": [
+        80.263,
+        13.008
+      ],
+      "optical": {
+        "date": "2025-02-13",
+        "captured_at": "2025-02-13T04:58:29.024000Z",
+        "product_id": "S2B_MSIL2A_20250213T045829_R119_T44PMV_20250213T070437",
+        "source": "https://planetarycomputer.microsoft.com/api/data/v1/item/crop/80.23,13.00,80.27,13.034.tif?collection=sentinel-2-l2a&item=S2B_MSIL2A_20250213T045829_R119_T44PMV_20250213T070437&assets=visual",
+        "sha256": "9a57f95573eb157125f5efb741476085532e1f74fdb1ce9946ea2057d8b4c70a",
+        "license": "Copernicus Sentinel Data Terms and Conditions",
+        "attribution": "Contains modified Copernicus Sentinel data 2025, processed by Microsoft Planetary Computer"
+      },
+      "roads": [
+        {
+          "bbox": "80.23,13.00,80.25,13.017",
+          "sha256": "ef620cc473908c6fade577835d2291ddf4e42c5048a87ed211a4a69d71caac43",
+          "source": "https://api.openstreetmap.org/api/0.6/map.json?bbox=80.23,13.00,80.25,13.017",
+          "license": "ODbL 1.0",
+          "attribution": "© OpenStreetMap contributors",
+          "modern": true,
+          "retrieved": "2026-12-26"
+        },
+        {
+          "bbox": "80.25,13.00,80.27,13.017",
+          "sha256": "3b04a0dc0f47519ff8acffb1fc10e31955407619c55085edf6f4d6dc4ffda5ee",
+          "source": "https://api.openstreetmap.org/api/0.6/map.json?bbox=80.25,13.00,80.27,13.017",
+          "license": "ODbL 1.0",
+          "attribution": "© OpenStreetMap contributors",
+          "modern": true,
+          "retrieved": "2026-12-26"
+        },
+        {
+          "bbox": "80.23,13.017,80.25,13.034",
+          "sha256": "66c59a048b7bb649eeb54b8cc3c70f599b42019bf9f06eb51fe160062c8b7002",
+          "source": "https://api.openstreetmap.org/api/0.6/map.json?bbox=80.23,13.017,80.25,13.034",
+          "license": "ODbL 1.0",
+          "attribution": "© OpenStreetMap contributors",
+          "modern": true,
+          "retrieved": "2026-12-26"
+        },
+        {
+          "bbox": "80.25,13.017,80.27,13.034",
+          "sha256": "9e58f6b0437b4af0a581601c49f1bfe7e807e3cea28687c9bc9786efe0f36f9e",
+          "source": "https://api.openstreetmap.org/api/0.6/map.json?bbox=80.25,13.017,80.27,13.034",
+          "license": "ODbL 1.0",
+          "attribution": "© OpenStreetMap contributors",
+          "modern": true,
+          "retrieved": "2026-12-26"
+        }
+      ],
+      "radar": "unknown"
+    }
+  ]
+}

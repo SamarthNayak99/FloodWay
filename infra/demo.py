@@ -3,7 +3,9 @@
 import json
 import logging
 import os
+import re
 from collections import Counter
+from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
 from typing import Annotated
@@ -12,7 +14,7 @@ import uvicorn
 from alembic import command
 from alembic.config import Config
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from apps.api.auth import identity
@@ -23,6 +25,155 @@ from apps.api.storage import engine
 from packages.geo.atlas_routing import AtlasRouter
 
 console = Path(__file__).resolve().parents[1] / "apps/console/dist"
+
+
+ASSETS = {
+    "manifest.json",
+    "optical.png",
+    "before.png",
+    "after.png",
+    "water.png",
+    "roads.geojson",
+    "route.geojson",
+}
+
+
+def regular(path: Path) -> bool:
+    return path.is_file() and path.resolve() == path
+
+
+def atlas_file(directory: Path, name: str) -> FileResponse:
+    if name not in ASSETS or not regular(directory / name):
+        raise HTTPException(404, "Atlas asset unavailable")
+    return FileResponse(directory / name)
+
+
+def read_router(directory: Path) -> AtlasRouter | None:
+    path = directory / "network.json"
+    if not regular(path):
+        return None
+    manifest = directory / "manifest.json"
+    if not regular(manifest):
+        raise ValueError("Missing atlas manifest")
+    return AtlasRouter.read(path, bounds=json.loads(manifest.read_text())["bounds"])
+
+
+def checked_pack(
+    directory: Path, entry: dict
+) -> tuple[str, dict[str, bytes], AtlasRouter]:
+    """Pin one complete dataset at startup, including the bytes used to build the graph."""
+    assets = {"manifest.json": (directory / "manifest.json").read_bytes()}
+    info = json.loads(assets["manifest.json"])
+    version = info.pop("dataset_version", None)
+    if any(info.get(key) != entry[key] for key in ("id", "name", "state")):
+        raise ValueError("Region does not match catalog")
+    if version != sha256(json.dumps(info, sort_keys=True).encode()).hexdigest():
+        raise ValueError("Invalid dataset version")
+    expected = {"optical.png", "roads.geojson", "route.geojson", "network.json"}
+    if info.get("radar") == "retrospective":
+        expected.update({"before.png", "after.png", "water.png"})
+    elif info.get("radar") != "unknown":
+        raise ValueError("Unsupported radar coverage")
+    if (
+        info.get("operational") is not False
+        or set(info.get("asset_sha256", {})) != expected
+    ):
+        raise ValueError("Invalid regional asset set")
+    for name, digest in info["asset_sha256"].items():
+        path = directory / name
+        if not regular(path):
+            raise ValueError("Missing regional asset")
+        data = path.read_bytes()
+        if sha256(data).hexdigest() != digest:
+            raise ValueError("Changed regional asset")
+        assets[name] = data
+    router = AtlasRouter(json.loads(assets.pop("network.json")), bounds=info["bounds"])
+    if info["radar"] == "unknown" and any(
+        edge["distance"] != edge["unknown"]
+        for _, _, edge in router.graph.edges(data=True)
+    ):
+        raise ValueError("Missing radar must remain unknown")
+    return version, assets, router
+
+
+def configure_atlas(service: FastAPI) -> None:
+    legacy = os.getenv("FLOODWAY_ATLAS_DIR")
+    catalog = os.getenv("FLOODWAY_ATLAS_CATALOG")
+    if not (legacy or catalog):
+        return
+    assets: dict[str, dict[str, bytes]] = {}
+    versions: dict[str, str] = {}
+    routers: dict[str | None, AtlasRouter] = {}
+    if legacy:
+        old = Path(legacy).resolve()
+
+        @service.get("/atlas-data/{name}", include_in_schema=False)
+        def legacy_asset(name: str) -> FileResponse:
+            return atlas_file(old, name)
+
+        if not catalog and (router := read_router(old)):
+            routers[None] = router
+    if catalog:
+        root = Path(catalog).resolve()
+        if not regular(root / "catalog.json"):
+            raise ValueError("Missing atlas catalog")
+        regions = []
+        for entry in json.loads((root / "catalog.json").read_text())["regions"]:
+            key = entry["id"]
+            if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,63}", key) or key in assets:
+                raise ValueError("Invalid or duplicate region")
+            folder = root / key
+            if not regular(folder / "manifest.json"):
+                raise ValueError("Missing region manifest")
+            versions[key], assets[key], routers[key] = checked_pack(folder, entry)
+            regions.append({field: entry[field] for field in ("id", "name", "state")})
+
+        @service.get("/atlas-catalog", include_in_schema=False)
+        def atlas_catalog() -> dict:
+            return {"regions": regions}
+
+        @service.get("/atlas-data/{region}/{name}", include_in_schema=False)
+        def atlas_asset(region: str, name: str, v: str | None = None) -> Response:
+            if name not in assets.get(region, {}):
+                raise HTTPException(404, "Unknown region asset")
+            if v is not None and v != versions[region]:
+                raise HTTPException(409, "Atlas version changed")
+            mime = {
+                ".json": "application/json",
+                ".geojson": "application/geo+json",
+                ".png": "image/png",
+            }
+            return Response(
+                assets[region][name],
+                media_type=mime[Path(name).suffix],
+                headers={
+                    "X-Dataset-Version": versions[region],
+                    "Cache-Control": "private, max-age=86400, immutable"
+                    if v
+                    else "no-store",
+                },
+            )
+
+    @service.get("/atlas-route", include_in_schema=False)
+    def atlas_route(
+        actor: Annotated[Role, Depends(identity)],
+        start_lon: Annotated[float, Query(ge=-180, le=180)],
+        start_lat: Annotated[float, Query(ge=-90, le=90)],
+        end_lon: Annotated[float, Query(ge=-180, le=180)],
+        end_lat: Annotated[float, Query(ge=-90, le=90)],
+        region: str | None = None,
+    ) -> dict:
+        if catalog and region is None:
+            raise HTTPException(422, "Select an atlas region")
+        if region not in routers:
+            raise HTTPException(404, "No routing network for this region")
+        try:
+            result = routers[region].route((start_lon, start_lat), (end_lon, end_lat))
+            if region is not None:
+                result.update(region=region, dataset_version=versions[region])
+            return result
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
 
 
 def build() -> FastAPI:
@@ -56,45 +207,7 @@ def build() -> FastAPI:
                 )
             )
 
-    atlas = os.getenv("FLOODWAY_ATLAS_DIR")
-    if atlas:
-        directory = Path(atlas).resolve()
-        files = {
-            "manifest.json",
-            "optical.png",
-            "before.png",
-            "after.png",
-            "water.png",
-            "roads.geojson",
-            "route.geojson",
-        }
-
-        routing_pack = directory / "network.json"
-        if routing_pack.is_file() and routing_pack.resolve() == routing_pack:
-            router = AtlasRouter.read(routing_pack)
-
-            @app.get("/atlas-route", include_in_schema=False)
-            def atlas_route(
-                actor: Annotated[Role, Depends(identity)],
-                start_lon: Annotated[float, Query(ge=-180, le=180)],
-                start_lat: Annotated[float, Query(ge=-90, le=90)],
-                end_lon: Annotated[float, Query(ge=-180, le=180)],
-                end_lat: Annotated[float, Query(ge=-90, le=90)],
-            ) -> dict:
-                try:
-                    return router.route((start_lon, start_lat), (end_lon, end_lat))
-                except ValueError as exc:
-                    raise HTTPException(422, str(exc)) from exc
-
-        @app.get("/atlas-data/{name}", include_in_schema=False)
-        def atlas_asset(name: str) -> FileResponse:
-            if name not in files:
-                raise HTTPException(404)
-            file = (directory / name).resolve()
-            if file != directory / name or not file.is_file():
-                raise HTTPException(404)
-            return FileResponse(file)
-
+    configure_atlas(app)
     app.mount("/", StaticFiles(directory=console, html=True))
     return app
 

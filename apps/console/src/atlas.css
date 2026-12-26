@@ -399,3 +399,219 @@
   font-size: 0.73rem;
   font-weight: 560;
 }
+
+@font-face {
+  font-family: Geist;
+  src: url("./fonts/geist-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+.atlas-app-header,
+.atlas-app-main {
+  font-family: Geist, system-ui, sans-serif;
+}
+.atlas-app-header .bar strong {
+  letter-spacing: -0.055em;
+}
+.atlas-app-header .bar svg {
+  stroke: #4552c6;
+}
+.atlas-app-main {
+  --atlas-accent: #424ec1;
+  --atlas-ink: #161e34;
+  --atlas-line: #e0e4ee;
+}
+.atlas-app-main nav button[aria-pressed="true"] {
+  color: var(--atlas-accent);
+}
+.atlas-app-main nav button[aria-pressed="true"]::after {
+  background: var(--atlas-accent);
+}
+.sat-atlas {
+  color: var(--atlas-ink);
+}
+.sat-atlas-heading {
+  padding: 18px 0 14px;
+}
+.sat-atlas-heading h1 {
+  font-weight: 650;
+}
+.sat-atlas-heading p {
+  color: #55617b;
+}
+.atlas-toolbar {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+.atlas-region-label {
+  display: grid;
+  gap: 3px;
+  color: #545e76;
+  font-size: 0.7rem;
+}
+.atlas-region-label select {
+  appearance: auto;
+  background-color: #fff;
+  border: 1px solid #d8deeb;
+  border-radius: 7px;
+  padding: 7px 8px;
+  font: inherit;
+  font-size: 0.83rem;
+  font-weight: 620;
+  color: var(--atlas-ink);
+}
+.atlas-fit {
+  border-radius: 7px;
+  border-color: #d8deeb;
+  color: #384362;
+}
+.atlas-grid {
+  grid-template-columns: minmax(0, 1fr) 310px;
+  border: 1px solid #dbe1eb;
+  border-radius: 12px;
+  box-shadow: 0 6px 20px #202b4b0e;
+}
+.atlas-panel {
+  border-left-color: var(--atlas-line);
+  max-height: clamp(520px, calc(100dvh - 185px), 890px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.atlas-panel-tabs {
+  display: flex;
+  gap: 3px;
+  margin: 12px 14px 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: #f0f2f8;
+}
+.atlas-panel-tabs button {
+  flex: 1;
+  color: #525d76;
+  background: transparent;
+  font-size: 0.77rem;
+  padding: 6px;
+  border-radius: 6px;
+}
+.atlas-panel-tabs button[aria-pressed="true"] {
+  color: #2e397d;
+  background: white;
+  box-shadow: 0 1px 3px #202a5130;
+}
+.atlas-panel-group {
+  padding: 13px 16px;
+}
+.atlas-panel-group + .atlas-panel-group {
+  border-top-color: var(--atlas-line);
+}
+.atlas-panel h2 {
+  font-size: 0.85rem;
+  font-weight: 620;
+}
+.atlas-coverage {
+  margin: 12px 15px 0;
+  padding: 7px 9px;
+  border-radius: 7px;
+  color: #465477;
+  background: #eef1fa;
+  font-size: 0.74rem;
+}
+.atlas-route-field label {
+  color: #303d59;
+}
+.atlas-route-field input {
+  border-color: #d8deeb;
+  border-radius: 6px;
+}
+.atlas-route-field button,
+.atlas-route-choices button {
+  border-color: #d9dff0;
+  color: #3c488e;
+  background: #f7f8fd;
+  border-radius: 6px;
+}
+.atlas-route-field button[aria-pressed="true"],
+.atlas-route-choices button[aria-pressed="true"] {
+  border-color: #9aa5ea;
+  background: #eef0fd;
+}
+.atlas-routing .atlas-calculate {
+  background: var(--atlas-accent);
+  font-weight: 640;
+  border-radius: 7px;
+  padding: 9px;
+}
+.atlas-scenes button[aria-pressed="true"] {
+  background: #eef0fd;
+  border-color: #d4daf9;
+  color: #34418b;
+}
+.atlas-scenes button[aria-pressed="true"]::before {
+  background: var(--atlas-accent);
+  border-color: var(--atlas-accent);
+}
+.atlas-toggle input {
+  accent-color: var(--atlas-accent);
+}
+.atlas-notes {
+  margin: 0;
+}
+.atlas-load {
+  padding: 20px;
+}
+
+@media (max-width: 780px) {
+  .atlas-grid {
+    grid-template-columns: 1fr;
+  }
+  .atlas-panel {
+    max-height: none;
+    border-left: 0;
+    overflow-y: visible;
+  }
+  .atlas-toolbar {
+    flex-wrap: wrap;
+    align-items: start;
+    justify-content: end;
+  }
+  .atlas-region-label select {
+    max-width: 164px;
+  }
+}
+
+.atlas-result-summary {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 2px 8px;
+  padding: 10px 11px;
+  margin-top: 12px;
+  background: #f2f4fd;
+  border-radius: 8px;
+}
+.atlas-result-summary strong {
+  grid-row: span 2;
+  font-size: 1.37rem;
+  font-weight: 640;
+  letter-spacing: -0.045em;
+  color: #263577;
+  font-variant-numeric: tabular-nums;
+}
+.atlas-result-summary span {
+  font-size: 0.69rem;
+  color: #516081;
+}
+.atlas-result-summary span:first-child {
+  font-weight: 630;
+}
+.atlas-route-results dl {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+}
+.atlas-route-results dl div {
+  border: 0;
+  margin: 0;
+}

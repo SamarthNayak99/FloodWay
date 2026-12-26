@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Map as LibreMap,
   Marker,
@@ -15,10 +15,17 @@ import RoutePlanner, { type Coordinate, type Route } from "./AtlasRouter";
 
 setWorkerUrl(workerUrl);
 
-const asset = "/atlas-data/";
+export type AtlasRegion = { id: string; name: string; state: string };
 type Scene = "optical" | "before" | "after";
 export type AtlasManifest = {
   routing?: boolean;
+  dataset_version?: string;
+  id?: string;
+  name?: string;
+  state?: string;
+  before?: { captured_at?: string };
+  after?: { captured_at?: string };
+  water?: object;
   bounds: [number, number, number, number];
   route?: { length_m: number; from: Coordinate; to: Coordinate };
   optical?: { date: string; attribution: string };
@@ -27,14 +34,41 @@ export type AtlasManifest = {
 export default function Atlas({
   manifest,
   token,
+  regions,
+  region,
+  onRegion,
 }: {
   manifest: AtlasManifest;
   token: string;
+  regions: AtlasRegion[];
+  region: string;
+  onRegion: (region: string) => void;
 }) {
+  const asset =
+    "/atlas-data/" +
+    (region === "legacy" ? "" : encodeURIComponent(region) + "/");
+  const assetUrl = useCallback(
+    (file: string) =>
+      asset +
+      file +
+      (manifest.dataset_version
+        ? "?v=" + encodeURIComponent(manifest.dataset_version)
+        : ""),
+    [asset, manifest.dataset_version],
+  );
+  const baseline = region === "legacy";
+  const hasWater = baseline || Boolean(manifest.water);
+  const name = manifest.name ?? "Kuttanad";
+  const state = manifest.state ?? "Kerala";
+  const [panel, setPanel] = useState(manifest.routing ? "route" : "layers");
   const [scene, setScene] = useState<Scene>(
     manifest.optical ? "optical" : "after",
   );
-  const [water, showWater] = useState(true);
+  const [water, showWater] = useState(hasWater);
+  const updatePlanned = useCallback((next: Route | null) => {
+    setPlanned(next);
+    if (next) showRoute(true);
+  }, []);
   const [roads, showRoads] = useState(true);
   const [route, showRoute] = useState(true);
   const [planned, setPlanned] = useState<Route | null>();
@@ -85,11 +119,19 @@ export default function Atlas({
           sources: {
             imagery: {
               type: "image",
-              url: asset + initial + ".png",
+              url: assetUrl(initial + ".png"),
               coordinates,
             },
-            water: { type: "image", url: asset + "water.png", coordinates },
-            roads: { type: "geojson", data: asset + "roads.geojson" },
+            ...(hasWater
+              ? {
+                  water: {
+                    type: "image",
+                    url: assetUrl("water.png"),
+                    coordinates,
+                  },
+                }
+              : {}),
+            roads: { type: "geojson", data: assetUrl("roads.geojson") },
             ...(manifest.route || manifest.routing
               ? {
                   route: {
@@ -111,12 +153,19 @@ export default function Atlas({
               source: "imagery",
               paint: { "raster-fade-duration": 0 },
             },
-            {
-              id: "water",
-              type: "raster",
-              source: "water",
-              paint: { "raster-opacity": 0.58, "raster-fade-duration": 0 },
-            },
+            ...(hasWater
+              ? ([
+                  {
+                    id: "water",
+                    type: "raster",
+                    source: "water",
+                    paint: {
+                      "raster-opacity": 0.58,
+                      "raster-fade-duration": 0,
+                    },
+                  },
+                ] as const)
+              : []),
             {
               id: "roads",
               type: "line",
@@ -196,13 +245,13 @@ export default function Atlas({
       map.current = null;
       instance.remove();
     };
-  }, [manifest, initial, west, south, east, north]);
+  }, [manifest, initial, west, south, east, north, assetUrl, hasWater]);
 
   useEffect(() => {
     if (!ready) return;
     const source = map.current?.getSource("imagery") as ImageSource | undefined;
-    source?.updateImage({ url: asset + scene + ".png" });
-  }, [ready, scene]);
+    source?.updateImage({ url: assetUrl(scene + ".png") });
+  }, [ready, scene, assetUrl]);
 
   useEffect(() => {
     if (!ready) return;
@@ -251,7 +300,7 @@ export default function Atlas({
     const source = instance.getSource("route") as GeoJSONSource | undefined;
     if (source) {
       if (planned === undefined && manifest.route)
-        source.setData(asset + "route.geojson");
+        source.setData(assetUrl("route.geojson"));
       else
         source.setData({
           type: "FeatureCollection",
@@ -279,7 +328,7 @@ export default function Atlas({
       element.hidden = !route;
       return [new Marker({ element }).setLngLat(coords).addTo(instance)];
     });
-  }, [ready, manifest.route, planned, from, to, route]);
+  }, [ready, manifest.route, planned, from, to, route, assetUrl]);
 
   const scenes: { id: Scene; name: string; source: string; date: string }[] = [
     ...(manifest.optical
@@ -292,18 +341,26 @@ export default function Atlas({
           },
         ]
       : []),
-    {
-      id: "before",
-      name: "Reference radar",
-      source: "Sentinel-1 VV",
-      date: "2018-07-28",
-    },
-    {
-      id: "after",
-      name: "Flood event",
-      source: "Sentinel-1 VV",
-      date: "2018-08-21",
-    },
+    ...(baseline || manifest.before
+      ? [
+          {
+            id: "before" as const,
+            name: "Reference radar",
+            source: "Sentinel-1 VV",
+            date: manifest.before?.captured_at?.slice(0, 10) ?? "2018-07-28",
+          },
+        ]
+      : []),
+    ...(baseline || manifest.after
+      ? [
+          {
+            id: "after" as const,
+            name: "Flood event",
+            source: "Sentinel-1 VV",
+            date: manifest.after?.captured_at?.slice(0, 10) ?? "2018-08-21",
+          },
+        ]
+      : []),
   ];
   const selected = scenes.find((item) => item.id === scene)!;
 
@@ -311,14 +368,34 @@ export default function Atlas({
     <article className="sat-atlas">
       <div className="sat-atlas-heading">
         <div>
-          <h1>Kuttanad Flood Atlas</h1>
+          <h1>{name}</h1>
           <p>
-            Kerala, India <span aria-hidden="true">/</span> August 2018 flood
+            {state}, India <span aria-hidden="true">/</span>{" "}
+            {hasWater
+              ? "Historical flood analysis"
+              : "Satellite and road study"}
           </p>
         </div>
-        <button className="atlas-fit" onClick={fit} disabled={!ready}>
-          Fit study area
-        </button>
+        <div className="atlas-toolbar">
+          {regions.length > 0 && (
+            <label className="atlas-region-label">
+              <span>Study area</span>
+              <select
+                value={region}
+                onChange={(event) => onRegion(event.target.value)}
+              >
+                {regions.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}, {item.state}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button className="atlas-fit" onClick={fit} disabled={!ready}>
+            Fit study area
+          </button>
+        </div>
       </div>
       <div className="atlas-grid">
         <div className="atlas-map-panel">
@@ -327,7 +404,7 @@ export default function Atlas({
               className="atlas-map"
               ref={host}
               role="region"
-              aria-label="Kuttanad satellite map"
+              aria-label={name + " satellite map"}
               data-ready={ready}
             />
             <div className="atlas-map-tag">
@@ -341,8 +418,8 @@ export default function Atlas({
             )}
           </div>
           <p className="atlas-attribution">
-            Modified Copernicus Sentinel data via Microsoft Planetary Computer ·
-            EC JRC/Google water history ·{" "}
+            Modified Copernicus Sentinel data via Microsoft Planetary Computer ·{" "}
+            {hasWater && "EC JRC/Google water history · "}
             <a
               href="https://www.openstreetmap.org/copyright"
               target="_blank"
@@ -354,76 +431,107 @@ export default function Atlas({
         </div>
         <div className="atlas-panel">
           {manifest.routing && (
-            <RoutePlanner
-              token={token}
-              from={manifest.route?.from}
-              to={manifest.route?.to}
-              picking={picking}
-              setPicking={setPicking}
-              picked={picked}
-              onRoute={setPlanned}
-            />
-          )}
-          <div className="atlas-panel-group">
-            <h2>Imagery</h2>
-            <div className="atlas-scenes" aria-label="Satellite scene">
-              {scenes.map((item) => (
-                <button
-                  key={item.id}
-                  aria-pressed={scene === item.id}
-                  onClick={() => setScene(item.id)}
-                >
-                  <strong>{item.name}</strong>
-                  <span>
-                    {item.source} · {item.date}
-                  </span>
-                </button>
-              ))}
+            <div className="atlas-panel-tabs" aria-label="Map tools">
+              <button
+                aria-pressed={panel === "route"}
+                onClick={() => setPanel("route")}
+              >
+                Route planner
+              </button>
+              <button
+                aria-pressed={panel === "layers"}
+                onClick={() => setPanel("layers")}
+              >
+                Map layers
+              </button>
             </div>
+          )}
+          {!hasWater && (
+            <p className="atlas-coverage">
+              No radar comparison for this study area. Water exposure cannot be
+              assessed here.
+            </p>
+          )}
+          <div hidden={panel !== "route"}>
+            {manifest.routing && (
+              <RoutePlanner
+                token={token}
+                region={region === "legacy" ? undefined : region}
+                radar={hasWater}
+                datasetVersion={manifest.dataset_version}
+                from={manifest.route?.from}
+                to={manifest.route?.to}
+                picking={picking}
+                setPicking={setPicking}
+                picked={picked}
+                onRoute={updatePlanned}
+              />
+            )}
           </div>
-          <div className="atlas-panel-group">
-            <h2>Map layers</h2>
-            <label className="atlas-toggle">
-              <i
-                className="atlas-swatch atlas-swatch-water"
-                aria-hidden="true"
-              />
-              <span>
-                Potential new water
-                <span className="atlas-meta">21 Aug vs 28 Jul 2018</span>
-              </span>
-              <input
-                type="checkbox"
-                checked={water}
-                onChange={(event) => showWater(event.target.checked)}
-              />
-            </label>
-            <label className="atlas-toggle">
-              <i
-                className="atlas-swatch atlas-swatch-roads"
-                aria-hidden="true"
-              />
-              <span>OpenStreetMap roads</span>
-              <input
-                type="checkbox"
-                checked={roads}
-                onChange={(event) => showRoads(event.target.checked)}
-              />
-            </label>
-            {(manifest.route || manifest.routing) && (
+          <div hidden={panel !== "layers"}>
+            <div className="atlas-panel-group">
+              <h2>Imagery</h2>
+              <div className="atlas-scenes" aria-label="Satellite scene">
+                {scenes.map((item) => (
+                  <button
+                    key={item.id}
+                    aria-pressed={scene === item.id}
+                    onClick={() => setScene(item.id)}
+                  >
+                    <strong>{item.name}</strong>
+                    <span>
+                      {item.source} · {item.date}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="atlas-panel-group">
+              <h2>Map layers</h2>
+              {hasWater && (
+                <label className="atlas-toggle">
+                  <i
+                    className="atlas-swatch atlas-swatch-water"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Potential new water
+                    <span className="atlas-meta">21 Aug vs 28 Jul 2018</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={water}
+                    onChange={(event) => showWater(event.target.checked)}
+                  />
+                </label>
+              )}
               <label className="atlas-toggle">
                 <i
-                  className="atlas-swatch atlas-swatch-route"
+                  className="atlas-swatch atlas-swatch-roads"
                   aria-hidden="true"
                 />
-                <span>Show route</span>
+                <span>OpenStreetMap roads</span>
                 <input
                   type="checkbox"
-                  checked={route}
-                  onChange={(event) => showRoute(event.target.checked)}
+                  checked={roads}
+                  onChange={(event) => showRoads(event.target.checked)}
                 />
               </label>
-            )}
+              {(manifest.route || manifest.routing) && (
+                <label className="atlas-toggle">
+                  <i
+                    className="atlas-swatch atlas-swatch-route"
+                    aria-hidden="true"
+                  />
+                  <span>Show route</span>
+                  <input
+                    type="checkbox"
+                    checked={route}
+                    onChange={(event) => showRoute(event.target.checked)}
+                  />
+                </label>
+              )}
+            </div>
           </div>
           {manifest.route && planned === undefined && (
             <div className="atlas-panel-group atlas-route-card">
@@ -437,12 +545,12 @@ export default function Atlas({
           <details className="atlas-panel-group atlas-notes">
             <summary>Data and limits</summary>
             <p>
-              The modern OpenStreetMap extract models direction and tagged
-              access. Turn restrictions, bridge clearance and current access are
-              not verified. Distances sum WGS84 road segments. Exposure lengths
-              sample the radar grid about every 8 m. The potential new water
-              layer estimates change between the two historical radar scenes.
-              Field evidence is required to verify access.
+              Routes follow mapped directions and tagged access. Turn
+              restrictions, bridge clearance and current road conditions remain
+              unverified. Distance follows WGS84 road segments.{" "}
+              {hasWater
+                ? "Historical water evidence is sampled at intervals of up to 8 m. Field evidence is required to verify access."
+                : "This area has no paired radar comparison, so water exposure is unavailable."}
             </p>
           </details>
         </div>
