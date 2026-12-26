@@ -429,6 +429,100 @@
         "title": "Error",
         "type": "object"
       },
+      "EventNotice": {
+        "additionalProperties": false,
+        "properties": {
+          "clock": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clock"
+          },
+          "holds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Holds",
+            "type": "array"
+          },
+          "new_holds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "New Holds",
+            "type": "array"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "reason",
+          "holds",
+          "new_holds",
+          "clock"
+        ],
+        "title": "EventNotice",
+        "type": "object"
+      },
+      "EventPage": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/EventNotice"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "next_after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pass as after to fetch the next page.",
+            "title": "Next After"
+          },
+          "through": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Upper revision of this snapshot.",
+            "title": "Through"
+          },
+          "version": {
+            "description": "Cursor through the events delivered by this response.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "events"
+        ],
+        "title": "EventPage",
+        "type": "object"
+      },
       "Location": {
         "additionalProperties": false,
         "properties": {
@@ -1256,6 +1350,7 @@
     },
     "/v1/events": {
       "get": {
+        "description": "Read committed notices after a cursor. Reuse through on each page to exclude later writes.",
         "operationId": "events_v1_events_get",
         "parameters": [
           {
@@ -1264,9 +1359,50 @@
             "required": false,
             "schema": {
               "default": 0,
+              "maximum": 9223372036854775807,
               "minimum": 0,
               "title": "After",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Upper revision from the first page",
+            "in": "query",
+            "name": "through",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Upper revision from the first page",
+              "title": "Through"
+            }
+          },
+          {
+            "description": "Page size. Default: 100 events",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 500,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Page size. Default: 100 events",
+              "title": "Limit"
             }
           }
         ],
@@ -1275,9 +1411,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Events V1 Events Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/EventPage"
                 }
               }
             },

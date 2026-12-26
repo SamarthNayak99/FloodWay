@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import TypeAdapter
+from pydantic import Field, TypeAdapter
 from sqlalchemy import Connection, text
 
 from apps.api.actions import load
@@ -37,41 +37,111 @@ def fleet(actor: Annotated[Role, Depends(observer)], baseline: bool = False) -> 
     return {"version": version, **plan(payload, baseline=baseline)}
 
 
-@router.get("/events")
+MAX_REVISION = 2**63 - 1
+DEFAULT_EVENT_LIMIT = 100
+MAX_EVENT_LIMIT = 500
+
+
+class EventNotice(Contract):
+    version: int
+    reason: str
+    holds: list[str]
+    new_holds: list[str]
+    clock: str | None
+
+
+class EventPage(Contract):
+    version: int = Field(
+        description="Cursor through the events delivered by this response."
+    )
+    events: list[EventNotice]
+    through: int | None = Field(
+        default=None, description="Upper revision of this snapshot."
+    )
+    next_after: int | None = Field(
+        default=None, description="Pass as after to fetch the next page."
+    )
+
+
+@router.get("/events", response_model_exclude_unset=True)
 def events(
-    actor: Annotated[Role, Depends(identity)], after: Annotated[int, Query(ge=0)] = 0
-) -> dict:
+    actor: Annotated[Role, Depends(identity)],
+    after: Annotated[int, Query(ge=0, le=MAX_REVISION)] = 0,
+    through: Annotated[
+        int | None,
+        Query(ge=0, le=MAX_REVISION, description="Upper revision from the first page"),
+    ] = None,
+    limit: Annotated[
+        int | None,
+        Query(ge=1, le=MAX_EVENT_LIMIT, description="Page size. Default: 100 events"),
+    ] = None,
+) -> EventPage:
+    """Read committed notices after a cursor. Reuse through on each page to exclude later writes."""
+    if actor not in (Role.DRIVER, Role.ANALYST, Role.COORDINATOR):
+        raise HTTPException(403, "Permission denied")
+    size = limit if limit is not None else DEFAULT_EVENT_LIMIT
     with engine().connect() as conn:
-        version, payload = load(conn)
-        if actor not in (Role.DRIVER, Role.ANALYST, Role.COORDINATOR):
-            raise HTTPException(403, "Permission denied")
-        if after > version:
+        if actor == Role.DRIVER:
+            scenario = conn.execute(
+                text("""
+                SELECT version, payload->'deliveries' AS deliveries,
+                    payload->'reservations' AS reservations
+                FROM scenario WHERE id='demo'
+            """)
+            ).one_or_none()
+            if scenario is None:
+                raise HTTPException(404, "District not seeded")
+            version = scenario.version
+            driver_scope = assigned(
+                {
+                    "deliveries": scenario.deliveries or {},
+                    "reservations": scenario.reservations or {},
+                }
+            )
+        else:
+            version = conn.scalar(text("SELECT version FROM scenario WHERE id='demo'"))
+            if version is None:
+                raise HTTPException(404, "District not seeded")
+            driver_scope = None
+        upper = version if through is None else through
+        if after > upper or upper > version:
             raise HTTPException(409, "Reset the event cursor")
         rows = conn.execute(
             text("""
-            SELECT version,reason,before_state,after_state FROM audit
-            WHERE scenario_id='demo' AND version>:after AND version<=:version
+            SELECT version, reason, before_state->'holds' AS previous,
+                after_state->'holds' AS holds, after_state->>'clock' AS clock
+            FROM audit
+            WHERE scenario_id='demo' AND version>:after AND version<=:through
             ORDER BY version
+            LIMIT :size
             """),
-            {"after": after, "version": version},
-        )
-        result = []
-        for row in rows:
-            held = row.after_state.get("holds", [])
-            if actor == Role.DRIVER:
-                held = [k for k in held if k in assigned(payload)]
-            result.append(
-                {
-                    "version": row.version,
-                    "reason": row.reason,
-                    "holds": held,
-                    "new_holds": sorted(
-                        set(held) - set(row.before_state.get("holds", []))
-                    ),
-                    "clock": row.after_state.get("clock"),
-                }
+            {"after": after, "through": upper, "size": size + 1},
+        ).all()
+    result = []
+    for row in rows[:size]:
+        held = row.holds or []
+        if driver_scope is not None:
+            held = [key for key in held if key in driver_scope]
+        result.append(
+            EventNotice(
+                version=row.version,
+                reason=row.reason,
+                holds=held,
+                new_holds=sorted(set(held) - set(row.previous or [])),
+                clock=row.clock,
             )
-    return {"version": version, "events": result}
+        )
+
+    # Preserve the small unpaged response and let legacy pollers advance only
+    # through delivered notices when the default page limit truncates history.
+    if len(rows) > size:
+        cursor = result[-1].version
+        return EventPage(
+            version=cursor, events=result, through=upper, next_after=cursor
+        )
+    if through is not None or limit is not None:
+        return EventPage(version=upper, events=result, through=upper, next_after=None)
+    return EventPage(version=upper, events=result)
 
 
 def reconstruct(

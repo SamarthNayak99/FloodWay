@@ -2,7 +2,7 @@
 
 import itertools
 import json
-from math import ceil, cos, radians
+from math import cos, radians
 from pathlib import Path
 
 import networkx as nx
@@ -13,9 +13,9 @@ from shapely import STRtree, box
 from shapely import points as make_points
 
 from packages.earth.manifest import STUDY
+from packages.geo.radar_exposure import exposure
 
 GEOD = Geod(ellps="WGS84")
-SAMPLE_METRES = 8
 MAX_SNAP_METRES = 250
 
 
@@ -29,7 +29,7 @@ def write_network(graph, points, raster: Path | None, destination: Path):
             pixels = np.where(
                 (src.read_masks(1) > 0) & np.isin(raw, [0, 1, 2]), raw, 255
             ).astype(np.uint8)
-            inverse = ~src.transform
+            transform = src.transform
 
     edges = []
     classified = {}
@@ -44,26 +44,9 @@ def write_network(graph, points, raster: Path | None, destination: Path):
             if raster is None:
                 edges.append([start, end, length, 0, 0, length])
                 continue
-            steps = max(1, ceil(length / SAMPLE_METRES))
-            fraction = (np.arange(steps) + 0.5) / steps
-            col, row = inverse @ (
-                lon1 + (lon2 - lon1) * fraction,
-                lat1 + (lat2 - lat1) * fraction,
-            )
-            col, row = np.floor(col).astype(int), np.floor(row).astype(int)
-            inside = (
-                (row >= 0)
-                & (row < pixels.shape[0])
-                & (col >= 0)
-                & (col < pixels.shape[1])
-            )
-            samples = np.full(steps, 255, dtype=np.uint8)
-            samples[inside] = pixels[row[inside], col[inside]]
             classified[key] = [
                 length,
-                length * int(np.count_nonzero(samples == 1)) / steps,
-                length * int(np.count_nonzero(samples == 2)) / steps,
-                length * int(np.count_nonzero(~np.isin(samples, [0, 1, 2]))) / steps,
+                *exposure(pixels, transform, (lon1, lat1), (lon2, lat2), length),
             ]
         edges.append([start, end, *classified[key]])
     destination.write_text(
@@ -88,6 +71,12 @@ class AtlasRouter:
             self.graph.add_edge(
                 start, end, distance=distance, flood=flood, prior=prior, unknown=unknown
             )
+        self.screened_graph = nx.DiGraph()
+        self.screened_graph.add_weighted_edges_from(
+            (start, end, edge["distance"])
+            for start, end, edge in self.graph.edges(data=True)
+            if not (edge["flood"] or edge["prior"] or edge["unknown"])
+        )
         self.nodes = tuple(self.graph)
         if not self.nodes:
             raise ValueError("Empty road network")
@@ -144,21 +133,22 @@ class AtlasRouter:
         if start == end:
             raise ValueError("Choose two different points on the road network.")
         try:
-            shortest = nx.dijkstra_path(self.graph, start, end, weight="distance")
+            _, shortest = nx.bidirectional_dijkstra(
+                self.graph, start, end, weight="distance"
+            )
         except nx.NetworkXNoPath:
             raise ValueError(
                 "No directed road path connects these points in the study area."
             ) from None
 
-        def screened(_a, _b, edge):
-            if any(edge[name] > 0 for name in ("flood", "prior", "unknown")):
-                return None
-            return edge["distance"]
-
-        try:
-            alternative = nx.dijkstra_path(self.graph, start, end, weight=screened)
-        except nx.NetworkXNoPath:
-            alternative = None
+        alternative = None
+        if start in self.screened_graph and end in self.screened_graph:
+            try:
+                _, alternative = nx.bidirectional_dijkstra(
+                    self.screened_graph, start, end
+                )
+            except nx.NetworkXNoPath:
+                pass
         return {
             "verified": False,
             "origin": self.points[start],

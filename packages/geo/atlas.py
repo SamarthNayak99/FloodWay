@@ -204,6 +204,7 @@ def network(
     )
     return {
         "routing": True,
+        "exposure_method": "grid-intersections" if radar is not None else "unavailable",
         "roads": info,
         "route": {
             "from": coords[0],

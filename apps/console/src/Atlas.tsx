@@ -19,6 +19,7 @@ export type AtlasRegion = { id: string; name: string; state: string };
 type Scene = "optical" | "before" | "after";
 export type AtlasManifest = {
   routing?: boolean;
+  exposure_method?: string;
   dataset_version?: string;
   id?: string;
   name?: string;
@@ -549,7 +550,10 @@ export default function Atlas({
               restrictions, bridge clearance and current road conditions remain
               unverified. Distance follows WGS84 road segments.{" "}
               {hasWater
-                ? "Historical water evidence is sampled at intervals of up to 8 m. Field evidence is required to verify access."
+                ? (manifest.exposure_method === "grid-intersections"
+                    ? "Evidence lengths follow the exact raster cell crossings. "
+                    : "Historical water evidence is sampled at intervals of up to 8 m. ") +
+                  "Field evidence is required to verify access."
                 : "This area has no paired radar comparison, so water exposure is unavailable."}
             </p>
           </details>

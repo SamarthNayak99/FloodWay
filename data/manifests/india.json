@@ -59,8 +59,8 @@
       "approved_assets": {
         "after.png": "af683710c0c7a8d8344cefe7e7d2a982785d11fb8c236e20f12c7e6b64790267",
         "before.png": "a920c8a9c22e3abd86649e7f3c8126fbeba48370914c8ff25b8a6ee3b656fb44",
-        "manifest.json": "839b1ddd34d341eb157b88ffc7bc8468c763c22e3b145eab9daf261b2897b187",
-        "network.json": "25cbcc9776a064add8f032acde167eb01c1524aab2e1fc7ad465931db9d9fcff",
+        "manifest.json": "96e85cf315615dbf9f02fdee4b9f50300c26b229103cc9b727ef172027435b9c",
+        "network.json": "7e44bc03e262f03c345809fcf29f114f67bf0fad2151ce76a92c9e0268690967",
         "optical.png": "1db2cf31e7a8d20e3905d48563c2c6a93baf29796b176ee18e8b820289a391d4",
         "roads.geojson": "7ca1f79017db9f09e39b691db2048932107737f26446493bf5d68972aa274947",
         "route.geojson": "df0edecda9c6ffa52ac497bb6d012e7603f7e4515265f8950b95dd95a2048604",
