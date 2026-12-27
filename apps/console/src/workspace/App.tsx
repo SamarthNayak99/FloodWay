@@ -10,32 +10,13 @@ import {
 import { createRoot } from "react-dom/client";
 import { api, getDistrict } from "../district";
 import { clock, useDistrict, title, type Role, type Session } from "./model";
-import Tour from "./Tour";
+import Brand from "./Brand";
+import Home from "./Home";
 import Operations from "./Operations";
 import { FleetView, Review } from "./Review";
 import "./theme.css";
 const Atlas = lazy(() => import("./AtlasView"));
-function Brand() {
-  return (
-    <strong className="brand">
-      <svg
-        width="31"
-        height="28"
-        viewBox="0 0 32 28"
-        aria-hidden="true"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.6"
-        strokeLinecap="round"
-      >
-        <path d="M2 6Q9 1 16 6T30 6M2 14Q9 9 16 14T30 14M2 22Q9 17 16 22T30 22" />
-      </svg>
-      FloodWay
-    </strong>
-  );
-}
 function SignIn({ enter }: { enter: (s: Session) => void }) {
-  const [tour, showTour] = useState(false);
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -70,130 +51,39 @@ function SignIn({ enter }: { enter: (s: Session) => void }) {
       setBusy(false);
     }
   }
-  if (tour) return <Tour close={() => showTour(false)} />;
   return (
-    <main className="entry">
-      <div className="entry-cover">
-        <Brand />
-        <div>
-          <p className="eyebrow">Kerala &nbsp; / &nbsp; Kuttanad</p>
-          <h1>
-            District relief
-            <br />
-            operations
-          </h1>
-          <p>
-            Coordinate water supplies, evaluate road evidence and review every
-            delivery decision.
-          </p>
-        </div>
-        <svg
-          viewBox="0 0 480 195"
-          className="entry-diagram"
-          aria-label="Schematic exercise route"
-          role="img"
-        >
-          <g stroke="#78c8b5" fill="none" strokeWidth="1.3">
-            {Array.from({ length: 18 }, (_, i) => (
-              <path
-                key={i}
-                opacity=".22"
-                d={
-                  "M-20 " +
-                  (20 + i * 9) +
-                  " Q140 " +
-                  (180 + i * 3) +
-                  " 230 " +
-                  (65 + i * 6) +
-                  " T500 " +
-                  (15 + i * 8)
-                }
-              />
-            ))}
-          </g>
-          <path
-            d="M38 68H151L244 159H367L445 68"
-            fill="none"
-            stroke="#9af0ce"
-            strokeLinejoin="round"
-            strokeWidth="4"
+    <Home>
+      <form onSubmit={submit}>
+        <p className="eyebrow">Private workspace</p>
+        <h2>Open your exercise</h2>
+        <p>
+          Use your assigned token to access the Kuttanad district. Your role
+          determines which actions are available.
+        </p>
+        <label>
+          Access token
+          <input
+            name="token"
+            type="password"
+            required
+            autoComplete="off"
+            placeholder="Enter your exercise token"
           />
-          <path
-            d="M151 68H445"
-            stroke="#ffd289"
-            strokeDasharray="6 6"
-            strokeWidth="3"
-          />
-          {[
-            [38, 68],
-            [151, 68],
-            [445, 68],
-          ].map(([x, y]) => (
-            <circle
-              key={x}
-              cx={x}
-              cy={y}
-              r={8}
-              fill="#102c35"
-              stroke="#9af0ce"
-              strokeWidth={4}
-            />
-          ))}
-          <g fontSize="13" fill="white" fontWeight="600">
-            <text x="4" y="43">
-              West store
-            </text>
-            <text x="117" y="43">
-              Canal fork
-            </text>
-            <text x="410" y="43">
-              East hall
-            </text>
-          </g>
-        </svg>
-        <small>Training exercise · Simulated data</small>
-      </div>
-      <div className="entry-form">
-        <form onSubmit={submit}>
-          <p className="eyebrow">Private workspace</p>
-          <h2>Open your exercise</h2>
-          <p>
-            Use your assigned token to access the Kuttanad district. Your role
-            determines which actions are available.
+        </label>
+        {error && (
+          <p className="problem" role="alert">
+            {error}
           </p>
-          <label>
-            Access token
-            <input
-              name="token"
-              type="password"
-              required
-              autoComplete="off"
-              placeholder="Enter your exercise token"
-            />
-          </label>
-          {error && (
-            <p className="problem" role="alert">
-              {error}
-            </p>
-          )}
-          <button className="primary" disabled={busy}>
-            {busy ? "Connecting…" : "Open console"}
-          </button>
-          <button
-            type="button"
-            className="link tour-link"
-            onClick={() => showTour(true)}
-            disabled={busy}
-          >
-            Explore a read-only sample →
-          </button>
-          <p className="subtext">
-            For training only. Road and water observations cannot be used for
-            navigation.
-          </p>
-        </form>
-      </div>
-    </main>
+        )}
+        <button className="primary" disabled={busy}>
+          {busy ? "Connecting…" : "Open console"}
+        </button>
+        <p className="subtext">
+          For training only. Road and water observations cannot be used for
+          navigation.
+        </p>
+      </form>
+    </Home>
   );
 }
 function Workspace({ session, exit }: { session: Session; exit: () => void }) {

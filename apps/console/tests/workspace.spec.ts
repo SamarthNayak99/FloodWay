@@ -229,3 +229,25 @@ test("evidence queues keep role decisions separate and hide restricted actions",
   await expect(button(page, "Verify inspection")).toBeEnabled();
   await expect(button(page, "Fleet")).toHaveCount(0);
 });
+
+test("the map preview responds at phone width with reduced motion", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 360, height: 760 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await button(page, "Explore the map").click();
+  await expect(page.getByText("34 min", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /North clinic/ }).click();
+  await expect(page.getByText("14 min", { exact: true })).toBeVisible();
+  await button(page, "Zoom in").click();
+  await button(page, "Zoom out").click();
+  await page.getByRole("button", { name: /North hall/ }).click();
+  await expect(page.getByText("No verified route")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    360,
+  );
+  expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+  await button(page, "Sign in").click();
+  await expect(page.getByLabel("Access token")).toBeFocused();
+});

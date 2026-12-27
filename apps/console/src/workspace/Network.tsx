@@ -16,12 +16,19 @@ type Props = {
   preview: boolean;
   error?: string;
 };
-const palette = {
+const day = {
   verified: "#147566",
   unknown: "#586979",
   review: "#9f5700",
   closed: "#b62a42",
   route: "#195ac5",
+};
+const night = {
+  verified: "#70d6ba",
+  unknown: "#a4bad2",
+  review: "#ffb368",
+  closed: "#ff8293",
+  route: "#57b6ff",
 };
 const via: Record<string, number[][]> = {
   detour: [
@@ -41,6 +48,9 @@ export default function Network({
   preview,
   error,
 }: Props) {
+  const [dark, setDark] = useState(true);
+  const palette = dark ? night : day;
+  const edgeBorder = dark ? "#0a1b2d" : "white";
   const host = useRef<HTMLDivElement>(null),
     ref = useRef<MapLibre | null>(null);
   const [failed, fail] = useState(false),
@@ -180,7 +190,7 @@ export default function Network({
         </div>
       ) : (
         <>
-          <div className="mesh" />
+          <div className={dark ? "mesh night" : "mesh"} />
           {map && frame > 0 && (
             <div className="map-overlay">
               <svg width="100%" height="100%" aria-hidden="true">
@@ -192,7 +202,11 @@ export default function Network({
                     height="8"
                     patternTransform="rotate(40)"
                   >
-                    <rect width="8" height="8" fill="#99d8e9" />
+                    <rect
+                      width="8"
+                      height="8"
+                      fill={dark ? "#194468" : "#99d8e9"}
+                    />
                     <path d="M0 0V8" stroke="#3a97b3" strokeWidth="2" />
                   </pattern>
                   <pattern
@@ -201,7 +215,11 @@ export default function Network({
                     width="7"
                     height="7"
                   >
-                    <rect width="7" height="7" fill="#d9d4de" />
+                    <rect
+                      width="7"
+                      height="7"
+                      fill={dark ? "#324359" : "#d9d4de"}
+                    />
                     <circle cx="4" cy="4" r="1" fill="#786e80" />
                   </pattern>
                 </defs>
@@ -217,7 +235,9 @@ export default function Network({
                         cell.class === 1
                           ? "url(#water)"
                           : cell.class === 2
-                            ? "#a8cdda"
+                            ? dark
+                              ? "#1b5474"
+                              : "#a8cdda"
                             : "url(#missing)"
                       }
                       opacity=".85"
@@ -261,7 +281,13 @@ export default function Network({
                       <polyline
                         points={coords}
                         fill="none"
-                        stroke={highlight ? "#f2c470" : "white"}
+                        stroke={
+                          highlight
+                            ? "#f2c470"
+                            : active && dark
+                              ? "#27547b"
+                              : edgeBorder
+                        }
                         strokeWidth={highlight ? 13 : active ? 10 : 7}
                         strokeLinejoin="round"
                       />
@@ -292,7 +318,7 @@ export default function Network({
                                 Math.PI +
                               ")"
                             }
-                            stroke="white"
+                            stroke={edgeBorder}
                             strokeWidth="2"
                             fill={color}
                           />
@@ -301,7 +327,7 @@ export default function Network({
                             <circle
                               r="10"
                               fill={color}
-                              stroke="white"
+                              stroke={edgeBorder}
                               strokeWidth="2"
                             />
                             <text
@@ -309,7 +335,7 @@ export default function Network({
                               textAnchor="middle"
                               fontSize="13"
                               fontWeight="bold"
-                              fill="white"
+                              fill={edgeBorder}
                             >
                               {status === "closed"
                                 ? "×"
@@ -379,6 +405,7 @@ export default function Network({
               <h3>Map layers</h3>
               {(
                 [
+                  ["Dark map", dark, setDark],
                   ["Location names", names, setNames],
                   ["Truck positions", fleet, setFleet],
                   ["Radar observations", water, setWater],

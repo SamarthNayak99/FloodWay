@@ -178,25 +178,6 @@ p {
 .actions .link {
   text-align: center;
 }
-.entry {
-  min-height: 100dvh;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  background: white;
-}
-.entry-cover,
-.entry-form {
-  padding: clamp(32px, 6vw, 115px);
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 28px;
-}
-.entry-cover {
-  background: var(--ink);
-  color: white;
-  justify-content: space-between;
-}
 .brand {
   display: inline-flex;
   align-items: center;
@@ -208,31 +189,6 @@ p {
 }
 .brand svg {
   color: #8cf1cd;
-}
-.entry .brand {
-  font-size: 27px;
-}
-.entry h1 {
-  font-size: clamp(38px, 5vw, 85px);
-  font-weight: 600;
-  letter-spacing: -0.055em;
-  line-height: 1.03;
-  margin-block: 21px;
-}
-.entry p {
-  font-size: 16px;
-  line-height: 1.65;
-}
-.entry-cover p {
-  color: #c1d9d8;
-  max-width: 435px;
-}
-.entry-cover small,
-.entry-cover .eyebrow {
-  color: #8cf1cd;
-}
-.entry .eyebrow {
-  font-size: 12px;
 }
 .entry-form form {
   max-width: 410px;
@@ -1064,10 +1020,7 @@ summary {
     padding: 0 14px;
     gap: 13px;
   }
-  .entry-cover,
-  .entry-form {
-    padding: 32px;
-  }
+
   .queue-row {
     grid-template-columns: 1fr 1fr;
     gap: 5px;
@@ -1090,24 +1043,6 @@ summary {
   }
 }
 @media (max-width: 700px) {
-  .entry {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr;
-  }
-  .entry-cover {
-    gap: 16px;
-    padding: 22px;
-  }
-  .entry-cover > div,
-  .entry-diagram {
-    display: none;
-  }
-  .entry-form {
-    padding: 25px 22px;
-  }
-  .entry h2 {
-    font-size: 27px;
-  }
   .report-grid {
     grid-template-columns: 1fr;
   }
@@ -1256,58 +1191,89 @@ summary {
 .map-area {
   container-type: inline-size;
 }
-.tour-link {
-  display: block;
-  margin: 12px auto 0;
-  font-size: 14px;
+.shell .top {
+  background: #0b1d30;
 }
-.tour-map {
-  background-color: #eaf1ed;
-  display: grid;
-  align-content: center;
+.shell .brand svg,
+.shell .top nav button[aria-current]::after {
+  color: #98d8ff;
 }
-.tour-map svg {
-  max-width: 100%;
-  width: 100%;
+.shell .top nav button[aria-current]::after {
+  background: #8cd3ff;
 }
-.tour .sheet h2 {
-  font-size: 26px;
-  margin-top: 22px;
+.shell .training {
+  color: #94efd0;
+  background: #183d42;
 }
-.tour .sheet p:not(.eyebrow) {
-  font-size: 16px;
-  line-height: 1.6;
-  margin-bottom: 30px;
+.shell .operations {
+  --ink: #10253b;
+  --blue: #1258b7;
+  --pale: #eaf4ff;
 }
-.tour .sheet .row:last-child {
-  margin-top: auto;
+.mesh.night {
+  background-color: #12263a;
+  background-image:
+    linear-gradient(90deg, #75b5d30c 1px, transparent 1px),
+    linear-gradient(#75b5d30c 1px, transparent 1px),
+    radial-gradient(ellipse at center, #1e364a, #0b1b2e);
 }
-.tour .top {
-  align-content: center;
-  padding-block: 14px;
+.night ~ .map-toolbar {
+  color: #cfdeef;
 }
-.tour .report-grid section {
-  display: flex;
-  flex-direction: column;
+.night ~ .map-toolbar button,
+.night ~ .map-caption,
+.night ~ .zoom,
+.night ~ .legend,
+.night ~ .map-overlay .marker-name {
+  background: #0b1929f5;
+  color: #edf7ff;
+  border-color: #2e475e;
 }
-@media (max-width: 500px) {
-  .tour .report-grid {
-    gap: 8px;
-  }
-  .tour .stock div {
-    min-width: auto;
-  }
-  .tour .stock {
-    margin-block: 0;
-  }
-  .tour-map svg {
-    max-height: 170px;
-  }
-  .tour .report-heading,
-  .tour .sheet h2 {
-    margin-block: 4px;
-  }
-  .tour .report-heading {
-    gap: 0;
-  }
+.night ~ .zoom button + button {
+  border-color: #2e475e;
+}
+.night ~ .zoom button:hover,
+.night ~ .map-toolbar button:hover {
+  background: #243e56;
+}
+.night ~ .map-overlay .marker-icon {
+  background: #183e5c;
+  border-color: #b3dcff;
+}
+.night ~ .map-overlay .depot .marker-icon {
+  background: #116556;
+  border-color: #95fada;
+}
+.night ~ .map-overlay .hospital .marker-icon {
+  background: #a33442;
+  border-color: #ffc0c0;
+}
+.night ~ .map-overlay .marker[aria-pressed="true"] .marker-icon,
+.night ~ .map-overlay .marker:hover .marker-icon {
+  background: #1568be;
+  box-shadow: 0 0 0 7px #63b4fa38;
+  border-color: #dff3ff;
+}
+.night ~ .map-overlay .marker[aria-pressed="true"] .marker-name {
+  background: #d5ecff;
+  color: #0c3559;
+}
+.night ~ .map-overlay .truck {
+  background: #cff4e4;
+  color: #134141;
+}
+.night ~ .legend .line {
+  border-color: #70d6ba;
+}
+.night ~ .legend .route {
+  border-color: #57b6ff;
+}
+.night ~ .legend .unknown {
+  border-color: #a4bad2;
+}
+.night ~ .legend .review {
+  border-color: #ffb368;
+}
+.night ~ .legend .closed {
+  border-color: #ff8293;
 }

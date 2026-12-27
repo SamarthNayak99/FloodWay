@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "sample": "node sample.mjs",
     "build": "tsc --noEmit && vite build",
     "test": "playwright test district.spec.ts workspace.spec.ts",
     "journey": "cd ../.. && python -m apps.console.journey"

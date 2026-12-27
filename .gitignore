@@ -8,3 +8,4 @@ dist/
 .env.*
 coverage/
 test-results/
+apps/console/dist-sample/

@@ -1,0 +1,42 @@
+export const stages = [
+  {
+    rev: 1,
+    title: "Compare the approaches",
+    badge: "Requested",
+    recorded: 120,
+    reserved: 0,
+    body: "East hall needs 80 water kits. Truck 1 can carry 100. Truck 2 can carry only 60. The 18-minute route crosses East ramp.",
+  },
+  {
+    rev: 3,
+    title: "Reserve 80 kits",
+    badge: "Approved",
+    recorded: 120,
+    reserved: 80,
+    body: "Approval reserves the load for Truck 1. North clinic needs 43 kits, three more than the free stock.",
+  },
+  {
+    rev: 5,
+    title: "Hold the delivery",
+    badge: "Held",
+    recorded: 120,
+    reserved: 80,
+    body: "An analyst imports a candidate water signal on the short road. The truck must wait. The load stays reserved while the coordinator checks alternatives.",
+  },
+  {
+    rev: 7,
+    title: "Approve the detour",
+    badge: "Approved",
+    recorded: 120,
+    reserved: 80,
+    body: "The verified detour from West store takes 34 minutes. After approval the driver can confirm departure online and report arrival at East hall.",
+  },
+  {
+    rev: 10,
+    title: "Confirm the receipt",
+    badge: "Received",
+    recorded: 40,
+    reserved: 0,
+    body: "The server confirms 80 kits received. Retrying the same receipt after a lost connection leaves one record and 40 kits in stock.",
+  },
+];
