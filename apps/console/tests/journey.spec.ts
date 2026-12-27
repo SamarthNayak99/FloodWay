@@ -10,7 +10,7 @@ test("mid-trip closure at " + position, async ({ page, request }) => {
     Authorization: "Bearer " + tokens[role],
   });
   async function signIn(role: string) {
-    await page.goto("/");
+    await page.goto("/?classic=1");
     await page.getByLabel("Access token").fill(tokens[role]);
     await page.getByRole("button", { name: "Open console" }).click();
     await page.getByRole("button", { name: "Request desk" }).click();
