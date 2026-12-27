@@ -1,6 +1,28 @@
 {
   "components": {
     "schemas": {
+      "AccessCount": {
+        "additionalProperties": false,
+        "properties": {
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "served": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Served",
+            "type": "array"
+          }
+        },
+        "required": [
+          "served",
+          "people"
+        ],
+        "title": "AccessCount",
+        "type": "object"
+      },
       "AccessHistory": {
         "additionalProperties": false,
         "properties": {
@@ -83,6 +105,105 @@
         "title": "AccessPoint",
         "type": "object"
       },
+      "AccessReport": {
+        "additionalProperties": false,
+        "properties": {
+          "access": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AccessCount"
+            },
+            "title": "Access",
+            "type": "object"
+          },
+          "inspections": {
+            "items": {
+              "$ref": "#/components/schemas/Inspection"
+            },
+            "title": "Inspections",
+            "type": "array"
+          },
+          "layer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RadarLayer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "paths": {
+            "additionalProperties": {
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Paths",
+            "type": "object"
+          },
+          "population": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Population",
+            "type": "object"
+          },
+          "simulated": {
+            "const": true,
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "simulated",
+          "population",
+          "access",
+          "inspections",
+          "layer",
+          "paths"
+        ],
+        "title": "AccessReport",
+        "type": "object"
+      },
+      "Action": {
+        "enum": [
+          "view",
+          "request",
+          "plan",
+          "approve",
+          "cancel",
+          "depart",
+          "position",
+          "receipt",
+          "report",
+          "verify",
+          "close",
+          "withdraw",
+          "import",
+          "inject",
+          "reconcile",
+          "replay",
+          "audit"
+        ],
+        "title": "Action",
+        "type": "string"
+      },
       "Advance": {
         "additionalProperties": false,
         "properties": {
@@ -134,6 +255,14 @@
             "title": "Before State",
             "type": "object"
           },
+          "new_holds": {
+            "items": {
+              "type": "string"
+            },
+            "readOnly": true,
+            "title": "New Holds",
+            "type": "array"
+          },
           "occurred_at": {
             "format": "date-time",
             "title": "Occurred At",
@@ -154,7 +283,8 @@
           "occurred_at",
           "reason",
           "before_state",
-          "after_state"
+          "after_state",
+          "new_holds"
         ],
         "title": "AuditEvent",
         "type": "object"
@@ -219,12 +349,120 @@
         "title": "Decision",
         "type": "object"
       },
+      "Delivery": {
+        "additionalProperties": false,
+        "properties": {
+          "followup_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Followup Id"
+          },
+          "loaded": {
+            "title": "Loaded",
+            "type": "boolean"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "outstanding": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outstanding"
+          },
+          "plans": {
+            "items": {
+              "$ref": "#/components/schemas/TripPlan"
+            },
+            "title": "Plans",
+            "type": "array"
+          },
+          "received": {
+            "minimum": 0.0,
+            "title": "Received",
+            "type": "integer"
+          },
+          "reconciliation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reconciliation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "remaining": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Remaining",
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/State"
+          },
+          "truck_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truck Id"
+          }
+        },
+        "required": [
+          "state",
+          "truck_id",
+          "location",
+          "plans",
+          "remaining",
+          "received",
+          "loaded"
+        ],
+        "title": "Delivery",
+        "type": "object"
+      },
       "Demand": {
         "additionalProperties": false,
         "properties": {
           "destination": {
             "title": "Destination",
             "type": "string"
+          },
+          "followup_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Followup Of"
           },
           "id": {
             "title": "Id",
@@ -257,10 +495,21 @@
             "title": "Clock",
             "type": "string"
           },
+          "custody_policy": {
+            "anyOf": [
+              {
+                "const": "truck-v1",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custody Policy"
+          },
           "deliveries": {
             "additionalProperties": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/Delivery"
             },
             "title": "Deliveries",
             "type": "object"
@@ -274,8 +523,7 @@
           },
           "evidence": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/Evidence"
             },
             "title": "Evidence",
             "type": "array"
@@ -303,8 +551,7 @@
           },
           "reservations": {
             "additionalProperties": {
-              "additionalProperties": true,
-              "type": "object"
+              "$ref": "#/components/schemas/Reservation"
             },
             "title": "Reservations",
             "type": "object"
@@ -420,6 +667,16 @@
           "message": {
             "title": "Message",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Reason"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -523,6 +780,237 @@
         "title": "EventPage",
         "type": "object"
       },
+      "Evidence": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/Action"
+          },
+          "captured_at": {
+            "title": "Captured At",
+            "type": "string"
+          },
+          "coordinate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Coordinate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "direction": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Direction",
+            "type": "array"
+          },
+          "edge_id": {
+            "title": "Edge Id",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "ingested_at": {
+            "title": "Ingested At",
+            "type": "string"
+          },
+          "observer": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "radar",
+              "field",
+              "exercise"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "vehicle": {
+            "title": "Vehicle",
+            "type": "string"
+          },
+          "verifier": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warning": {
+            "title": "Warning",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "edge_id",
+          "coordinate",
+          "source",
+          "action",
+          "observer",
+          "captured_at",
+          "ingested_at",
+          "expires_at",
+          "direction",
+          "vehicle",
+          "reason",
+          "verifier",
+          "warning"
+        ],
+        "title": "Evidence",
+        "type": "object"
+      },
+      "FleetAssignment": {
+        "additionalProperties": false,
+        "properties": {
+          "edges": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "kits": {
+            "title": "Kits",
+            "type": "integer"
+          },
+          "minutes": {
+            "exclusiveMinimum": 0.0,
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "priority": {
+            "title": "Priority",
+            "type": "integer"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "truck_id": {
+            "title": "Truck Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "minutes",
+          "edges",
+          "request_id",
+          "truck_id",
+          "kits",
+          "priority"
+        ],
+        "title": "FleetAssignment",
+        "type": "object"
+      },
+      "FleetProposal": {
+        "additionalProperties": false,
+        "properties": {
+          "assignments": {
+            "items": {
+              "$ref": "#/components/schemas/FleetAssignment"
+            },
+            "title": "Assignments",
+            "type": "array"
+          },
+          "runtime_ms": {
+            "title": "Runtime Ms",
+            "type": "number"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "travel_minutes": {
+            "title": "Travel Minutes",
+            "type": "integer"
+          },
+          "unallocated": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Unallocated"
+            },
+            "title": "Unallocated",
+            "type": "object"
+          },
+          "unmet_urgent_kits": {
+            "title": "Unmet Urgent Kits",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "status",
+          "assignments",
+          "unallocated",
+          "unmet_urgent_kits",
+          "travel_minutes",
+          "runtime_ms"
+        ],
+        "title": "FleetProposal",
+        "type": "object"
+      },
+      "Inspection": {
+        "additionalProperties": false,
+        "properties": {
+          "edge": {
+            "title": "Edge",
+            "type": "string"
+          },
+          "gains": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Gains",
+            "type": "object"
+          },
+          "people": {
+            "title": "People",
+            "type": "integer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "edge",
+          "reason",
+          "gains",
+          "people"
+        ],
+        "title": "Inspection",
+        "type": "object"
+      },
       "Location": {
         "additionalProperties": false,
         "properties": {
@@ -567,6 +1055,7 @@
           "action": {
             "enum": [
               "import",
+              "inject",
               "report",
               "verify",
               "close",
@@ -695,6 +1184,42 @@
         "title": "Plan",
         "type": "object"
       },
+      "Polygon": {
+        "additionalProperties": false,
+        "properties": {
+          "coordinates": {
+            "items": {
+              "items": {
+                "maxItems": 2,
+                "minItems": 2,
+                "prefixItems": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ],
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Coordinates",
+            "type": "array"
+          },
+          "type": {
+            "const": "Polygon",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "coordinates"
+        ],
+        "title": "Polygon",
+        "type": "object"
+      },
       "Position": {
         "additionalProperties": false,
         "properties": {
@@ -734,6 +1259,107 @@
         "title": "Position",
         "type": "object"
       },
+      "RadarCell": {
+        "additionalProperties": false,
+        "properties": {
+          "class": {
+            "enum": [
+              1,
+              2,
+              255
+            ],
+            "title": "Class",
+            "type": "integer"
+          },
+          "geometry": {
+            "$ref": "#/components/schemas/Polygon"
+          }
+        },
+        "required": [
+          "geometry",
+          "class"
+        ],
+        "title": "RadarCell",
+        "type": "object"
+      },
+      "RadarLayer": {
+        "additionalProperties": false,
+        "properties": {
+          "available_at": {
+            "title": "Available At",
+            "type": "string"
+          },
+          "captured_at": {
+            "title": "Captured At",
+            "type": "string"
+          },
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/RadarCell"
+            },
+            "title": "Cells",
+            "type": "array"
+          },
+          "signals": {
+            "items": {
+              "$ref": "#/components/schemas/RadarSignal"
+            },
+            "title": "Signals",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "available_at",
+          "captured_at",
+          "source",
+          "cells",
+          "signals"
+        ],
+        "title": "RadarLayer",
+        "type": "object"
+      },
+      "RadarSignal": {
+        "additionalProperties": false,
+        "properties": {
+          "edge": {
+            "title": "Edge",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "warning": {
+            "title": "Warning",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "edge",
+          "reason",
+          "warning"
+        ],
+        "title": "RadarSignal",
+        "type": "object"
+      },
+      "Reason": {
+        "enum": [
+          "stale_revision",
+          "operation_conflict",
+          "route_changed",
+          "truck_unavailable",
+          "insufficient_stock",
+          "no_reservation",
+          "evidence_unavailable",
+          "invalid_state"
+        ],
+        "title": "Reason",
+        "type": "string"
+      },
       "Receipt": {
         "additionalProperties": false,
         "properties": {
@@ -772,6 +1398,105 @@
           "kits"
         ],
         "title": "Receipt",
+        "type": "object"
+      },
+      "Reconcile": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "const": "reconcile",
+            "title": "Action",
+            "type": "string"
+          },
+          "confirm": {
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "followup_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$",
+            "title": "Followup Id",
+            "type": "string"
+          },
+          "key": {
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$",
+            "title": "Key",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 160,
+            "minLength": 1,
+            "pattern": "\\S",
+            "title": "Reason",
+            "type": "string"
+          },
+          "request_id": {
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "resolution": {
+            "enum": [
+              "return",
+              "loss"
+            ],
+            "title": "Resolution",
+            "type": "string"
+          },
+          "version": {
+            "exclusiveMinimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "key",
+          "action",
+          "request_id",
+          "resolution",
+          "reason",
+          "followup_id",
+          "confirm"
+        ],
+        "title": "Reconcile",
+        "type": "object"
+      },
+      "Reconciliation": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "kits": {
+            "exclusiveMinimum": 0.0,
+            "title": "Kits",
+            "type": "integer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "resolution": {
+            "enum": [
+              "return",
+              "loss"
+            ],
+            "title": "Resolution",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "resolution",
+          "kits",
+          "reason",
+          "actor",
+          "version"
+        ],
+        "title": "Reconciliation",
         "type": "object"
       },
       "RequestAction": {
@@ -827,6 +1552,26 @@
         "title": "RequestAction",
         "type": "object"
       },
+      "Reservation": {
+        "additionalProperties": false,
+        "properties": {
+          "kits": {
+            "exclusiveMinimum": 0.0,
+            "title": "Kits",
+            "type": "integer"
+          },
+          "truck_id": {
+            "title": "Truck Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "truck_id",
+          "kits"
+        ],
+        "title": "Reservation",
+        "type": "object"
+      },
       "Role": {
         "enum": [
           "coordinator",
@@ -837,6 +1582,154 @@
         ],
         "title": "Role",
         "type": "string"
+      },
+      "Route": {
+        "additionalProperties": false,
+        "properties": {
+          "edges": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "minutes": {
+            "exclusiveMinimum": 0.0,
+            "title": "Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "minutes",
+          "edges"
+        ],
+        "title": "Route",
+        "type": "object"
+      },
+      "RouteOptions": {
+        "additionalProperties": false,
+        "properties": {
+          "exclusions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Exclusions",
+            "type": "object"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/Route"
+            },
+            "title": "Routes",
+            "type": "array"
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Route"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unresolved": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unresolved",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "routes",
+          "unresolved",
+          "selected",
+          "exclusions"
+        ],
+        "title": "RouteOptions",
+        "type": "object"
+      },
+      "State": {
+        "enum": [
+          "requested",
+          "planned",
+          "approved",
+          "dispatched",
+          "held",
+          "partial",
+          "received",
+          "cancelled"
+        ],
+        "title": "State",
+        "type": "string"
+      },
+      "TripPlan": {
+        "additionalProperties": false,
+        "properties": {
+          "edges": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Edges",
+            "type": "array"
+          },
+          "location": {
+            "title": "Location",
+            "type": "string"
+          },
+          "minutes": {
+            "exclusiveMinimum": 0.0,
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "truck_id": {
+            "title": "Truck Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "minutes",
+          "edges",
+          "version",
+          "truck_id",
+          "location"
+        ],
+        "title": "TripPlan",
+        "type": "object"
+      },
+      "Unallocated": {
+        "additionalProperties": false,
+        "properties": {
+          "kits": {
+            "title": "Kits",
+            "type": "integer"
+          },
+          "priority": {
+            "title": "Priority",
+            "type": "integer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kits",
+          "priority",
+          "reason"
+        ],
+        "title": "Unallocated",
+        "type": "object"
       },
       "Vehicle": {
         "additionalProperties": false,
@@ -967,9 +1860,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Report V1 Access Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/AccessReport"
                 }
               }
             },
@@ -1058,9 +1949,11 @@
                     "close": "#/components/schemas/Observation",
                     "depart": "#/components/schemas/Decision",
                     "import": "#/components/schemas/Observation",
+                    "inject": "#/components/schemas/Observation",
                     "plan": "#/components/schemas/Plan",
                     "position": "#/components/schemas/Position",
                     "receipt": "#/components/schemas/Receipt",
+                    "reconcile": "#/components/schemas/Reconcile",
                     "replay": "#/components/schemas/Advance",
                     "report": "#/components/schemas/Observation",
                     "request": "#/components/schemas/RequestAction",
@@ -1087,6 +1980,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/Receipt"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Reconcile"
                   },
                   {
                     "$ref": "#/components/schemas/Advance"
@@ -1506,9 +2402,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Fleet V1 Fleet Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/FleetProposal"
                 }
               }
             },
@@ -2121,9 +3015,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Routes V1 Routes Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/RouteOptions"
                 }
               }
             },
@@ -2207,6 +3099,7 @@
             "name": "edge_id",
             "required": true,
             "schema": {
+              "pattern": "^[a-zA-Z0-9_-]{1,64}$",
               "title": "Edge Id",
               "type": "string"
             }

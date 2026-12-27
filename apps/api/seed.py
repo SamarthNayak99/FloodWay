@@ -1,6 +1,7 @@
 """Import the fictional district atomically without resetting any running exercise."""
 
 import json
+import os
 
 from sqlalchemy import Connection, text
 
@@ -12,6 +13,9 @@ from packages.geo.overlay import paths
 
 def seed(connection: Connection, scenario: str = "demo") -> bool:
     payload = district()
+    origin = {"seed": payload["seed"]}
+    if os.getenv("FLOODWAY_CUSTODY") == "1":
+        payload["custody_policy"] = origin["custody_policy"] = "truck-v1"
     District.model_validate({**payload, "version": 1})
     created = connection.scalar(
         text("""INSERT INTO scenario(id, version, payload)
@@ -42,7 +46,7 @@ def seed(connection: Connection, scenario: str = "demo") -> bool:
             for edge in payload["edges"]
         ],
     )
-    audit(connection, scenario, 1, "system", "seed", {}, {"seed": payload["seed"]})
+    audit(connection, scenario, 1, "system", "seed", {}, origin)
     return True
 
 

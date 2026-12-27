@@ -18,8 +18,12 @@ from data.district import district
 @pytest.mark.skipif(
     not os.getenv("TEST_DATABASE_URL"), reason="requires disposable PostGIS"
 )
-@pytest.mark.parametrize("scenario", ["delivery", "radar"])
+@pytest.mark.parametrize(
+    "scenario", ["delivery", "radar", "custody-complete", "custody-loss"]
+)
 def test_postgis_lifecycle(monkeypatch, scenario):
+    custody = scenario.startswith("custody-")
+    monkeypatch.setenv("FLOODWAY_CUSTODY", "1" if custody else "0")
     monkeypatch.setenv("DATABASE_URL", os.environ["TEST_DATABASE_URL"])
     engine.cache_clear()
     database = engine()
@@ -58,12 +62,19 @@ def test_postgis_lifecycle(monkeypatch, scenario):
         command.upgrade(config, "head")
         assert client.get("/healthz").status_code == 200
         expected = district()
+        if custody:
+            expected["custody_policy"] = "truck-v1"
         initialize(expected)
         assert client.get("/v1/district").json() == {**expected, "version": 1}
         events = client.get("/v1/audit").json()
         assert len(events) == 1
         assert events[0]["reason"] == "seed"
         assert token not in json.dumps(events)
+        if custody:
+            # A changed server setting cannot alter a previously seeded exercise.
+            monkeypatch.delenv("FLOODWAY_CUSTODY")
+            custody_journey(client, monkeypatch, scenario)
+            return
         if scenario == "radar":
             radar_journey(client, monkeypatch)
             return
@@ -129,14 +140,25 @@ def exercise(client, monkeypatch):
     short = {"edge_id": "short", "reason": "flood"}
     detour = {"edge_id": "detour", "reason": "inspection"}
     assert choices() == [18, 34]
+    initial = client.get("/v1/routes").json()
+    assert initial["selected"] == initial["routes"][0]
+    assert initial["exclusions"] == {}
+    boundary = client.get("/v1/routes?target=shelter-2").json()
+    assert boundary["selected"] is None and boundary["exclusions"] == {
+        "rim": "boundary"
+    }
     assert client.get("/v1/fleet").json()["status"] == "optimal"
     assert not client.get("/v1/district", headers=headers["driver"]).json()["requests"]
     act("plan", **truck)
     act("depart", "driver", 403, **request)
     act("approve", "driver", 403, **request)
-    act("import", "analyst", **short)
+    # The old exercise used an unbound radar import before the layer existed.
+    # This fixture intentionally simulates a closure warning without imagery.
+    assert act("import", "analyst", 409, **short)["reason"] == "evidence_unavailable"
+    assert act("inject", "analyst", **short)["evidence"][-1]["source"] == "exercise"
     assert choices() == [34]
-    act("approve", expected=409, **request)
+    assert client.get("/v1/routes").json()["exclusions"] == {"short": "review"}
+    assert act("approve", expected=409, **request)["reason"] == "route_changed"
     act("close", "authority", **detour)
     assert choices() == []
     act("report", "driver", 422, coordinate={"lat": 94, "lon": 76}, **detour)
@@ -181,7 +203,13 @@ def exercise(client, monkeypatch):
         and not result["reservations"]
     )
     assert act("receipt", "driver", **receipt) == result
-    act("receipt", "driver", 409, **{**receipt, "kits": 79})
+    assert (
+        act("receipt", "driver", 409, **{**receipt, "kits": 79})["reason"]
+        == "operation_conflict"
+    )
+    assert (
+        act("receipt", "driver", 409, kits=1, **request)["reason"] == "no_reservation"
+    )
     assert len(client.get("/v1/audit").json()) == version
     act("plan", expected=409, request_id="request-2", truck_id="truck-1")
     for rid in ("a", "b"):
@@ -225,6 +253,11 @@ def exercise(client, monkeypatch):
     events = client.get("/v1/events?after=2").json()["events"]
     assert [e["version"] for e in events] == list(range(3, version + 1))
     assert any(e["new_holds"] == ["request-1"] for e in events)
+    # v4 closes the detour while the request has been on hold since v3.
+    assert events[0]["new_holds"] == ["request-1"]
+    assert events[1]["holds"] == ["request-1"] and not events[1]["new_holds"]
+    audit = client.get("/v1/audit").json()
+    assert audit[2]["new_holds"] == ["request-1"] and not audit[3]["new_holds"]
     assert client.get("/v1/replay?version=1").json()["inventory"]["water_kits"] == 120
     assert client.get("/v1/replay?version=2").json()["statuses"]["short"] == "verified"
     assert client.get("/v1/replay?version=3").json()["statuses"]["short"] == "review"
@@ -306,11 +339,20 @@ def radar_journey(client, monkeypatch):
     assert send("coordinator", 2, "approve", **request).status_code == 200
     assert client.get("/v1/access").json()["layer"] is None
     assert screen("short", 3).status_code == 409
+    assert (
+        send("coordinator", 3, "inject", edge_id="short", reason="drill").status_code
+        == 403
+    )
     assert send("analyst", 3, "replay", minutes=60).status_code == 200
     layer = client.get("/v1/access").json()["layer"]
     assert screen("short", 4, "driver").status_code == 403
     for edge in ("outbound", "service", "rim"):
         assert screen(edge, 4).status_code == 409
+    fabricated = send("analyst", 4, "import", edge_id="short", reason="Fictional")
+    assert (
+        fabricated.status_code == 409
+        and fabricated.json()["reason"] == "evidence_unavailable"
+    )
     held = screen("short", 4).json()
     assert held["statuses"]["short"] == "review"
     assert held["deliveries"]["request-1"]["state"] == "held"
@@ -323,7 +365,17 @@ def radar_journey(client, monkeypatch):
         layer["available_at"]
     )
     assert screen("short", 4).json() == held
-    assert send("driver", 3, "depart", **request).status_code == 409
+    duplicate = client.post(
+        "/v1/screen/short",
+        headers=headers["analyst"],
+        json={"key": "another", "version": 5},
+    )
+    assert (
+        duplicate.status_code == 409
+        and duplicate.json()["reason"] == "evidence_unavailable"
+    )
+    stale = send("driver", 3, "depart", **request)
+    assert stale.status_code == 409 and stale.json()["reason"] == "stale_revision"
     assert send("driver", 5, "depart", **request).status_code == 409
     assert send("coordinator", 2, "approve", **request).json() == held
     assert client.get("/v1/routes").json()["routes"][0]["minutes"] == 34
@@ -334,3 +386,134 @@ def radar_journey(client, monkeypatch):
     assert client.get("/v1/events?after=6").status_code == 409
     assert client.get("/v1/replay?version=4").json()["statuses"]["short"] == "verified"
     assert client.get("/v1/replay?version=5").json() == held
+
+
+def custody_journey(client, monkeypatch, scenario):
+    from apps.api.domain import Role
+
+    tokens = {role: token_urlsafe(32) for role in Role}
+    monkeypatch.setenv("FLOODWAY_TOKENS", json.dumps(tokens))
+    headers = {
+        role: {"Authorization": f"Bearer {token}"} for role, token in tokens.items()
+    }
+    client.headers.update(headers["coordinator"])
+    rid = "request-1"
+    version = 1
+
+    def act(action, *, role="coordinator", status=200, **values):
+        nonlocal version
+        command = {
+            "version": version,
+            "request_id": rid,
+            "action": action,
+            "key": token_urlsafe(12),
+            **values,
+        }
+        response = client.post("/v1/actions", json=command, headers=headers[role])
+        assert response.status_code == status, response.text
+        if status == 200:
+            version = response.json()["version"]
+        return response.json()
+
+    act("plan", truck_id="truck-2")
+    assert act("approve", status=409)["reason"] == "truck_unavailable"
+    act("plan", truck_id="truck-1")
+    act("approve")
+    act("plan", request_id="request-2", truck_id="truck-2")
+    assert (
+        act("approve", request_id="request-2", status=409)["reason"]
+        == "insufficient_stock"
+    )
+    act("depart", role="driver")
+    act("position", role="driver", location="shelter-1")
+
+    partial_command = {
+        "role": "driver",
+        "kits": 70,
+        "version": version,
+        "key": "partial",
+    }
+    partial = act("receipt", **partial_command)
+    assert partial == act("receipt", **partial_command)
+    assert partial["inventory"] == {}
+    assert partial["deliveries"][rid]["state"] == "partial"
+    assert partial["deliveries"][rid]["loaded"]
+    assert partial["deliveries"][rid]["outstanding"] == 10
+    assert partial["reservations"][rid] == {"truck_id": "truck-1", "kits": 10}
+    partial_revision = version
+    district_now = client.get("/v1/district").json()
+    assert district_now["inventory"] == {"water_kits": 50}
+    assert district_now["custody_policy"] == "truck-v1"
+    assert client.get("/v1/fleet").json()["unmet_urgent_kits"] == 10
+    assert act("cancel", status=409)["reason"] == "invalid_state"
+    assert (
+        act("receipt", role="driver", kits=11, status=409)["reason"] == "invalid_state"
+    )
+
+    resolution = {
+        "resolution": "loss",
+        "followup_id": "request-balance",
+        "confirm": True,
+        "reason": "Training write-off",
+    }
+    act("reconcile", role="driver", status=403, **resolution)
+    act("reconcile", status=409, **{**resolution, "resolution": "return"})
+    act("reconcile", status=409, **{**resolution, "confirm": False})
+    act("reconcile", status=409, **{**resolution, "followup_id": "request-2"})
+    assert client.get("/v1/district").json() == district_now
+
+    if scenario == "custody-complete":
+        final = {
+            "role": "driver",
+            "kits": 10,
+            "version": version,
+            "key": "balance",
+        }
+        accepted = act("receipt", **final)
+        assert act("receipt", **final) == accepted
+        assert accepted["deliveries"][rid]["state"] == "received"
+        assert accepted["deliveries"][rid]["received"] == 80
+        assert accepted["deliveries"][rid]["outstanding"] == 0
+        act("reconcile", status=409, **resolution)
+    else:
+        decision = {**resolution, "version": version, "key": "writeoff"}
+        accepted = act("reconcile", **decision)
+        assert act("reconcile", **decision) == accepted
+        assert accepted["deliveries"][rid]["followup_id"] == "request-balance"
+        assert accepted["deliveries"][rid]["received"] == 70
+        assert accepted["requests"][-1] == {
+            "id": "request-balance",
+            "destination": "shelter-1",
+            "kits": 10,
+            "priority": 1,
+            "followup_of": rid,
+        }
+        event = client.get("/v1/audit").json()[-1]
+        assert event["after_state"]["reconciliation"] == {
+            "actor": "coordinator",
+            "version": version,
+            "resolution": "loss",
+            "reason": "Training write-off",
+            "kits": 10,
+        }
+        act("reconcile", status=409, **{**resolution, "followup_id": "different"})
+        act("receipt", role="driver", status=409, kits=10)
+        restricted = client.get("/v1/district", headers=headers["driver"]).text
+        assert (
+            "request-balance" not in restricted
+            and "Training write-off" not in restricted
+        )
+        fleet = client.get("/v1/fleet").json()
+        assert fleet["unmet_urgent_kits"] == 0
+        assert [offer["request_id"] for offer in fleet["assignments"]] == [
+            "request-balance"
+        ]
+        assert rid not in fleet["unallocated"]
+
+    latest = client.get("/v1/district").json()
+    assert latest["inventory"] == {"water_kits": 40}
+    assert not latest["reservations"]
+    assert not latest["deliveries"][rid]["loaded"]
+    assert len(client.get("/v1/audit").json()) == version
+    assert client.get(f"/v1/replay?version={partial_revision}").json() == district_now
+    assert client.get(f"/v1/replay?version={version}").json() == latest

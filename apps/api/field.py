@@ -35,13 +35,27 @@ def view(actor: Role, payload: dict, version: int) -> District:
         ids = assigned(payload)
         payload = {
             **payload,
-            "requests": [r for r in payload["requests"] if r["id"] in ids],
+            # Follow-ups can belong to another driver. Do not pass links to
+            # unassigned trips or a coordinator's reconciliation note.
+            "requests": [
+                {k: v for k, v in r.items() if k != "followup_of"}
+                for r in payload["requests"]
+                if r["id"] in ids
+            ],
             "vehicles": [v for v in payload["vehicles"] if v["id"] == truck_id()],
             "inventory": {},
             "reservations": {
                 k: v for k, v in payload["reservations"].items() if k in ids
             },
-            "deliveries": {k: v for k, v in payload["deliveries"].items() if k in ids},
+            "deliveries": {
+                rid: {
+                    k: v
+                    for k, v in trip.items()
+                    if k not in ("followup_id", "reconciliation")
+                }
+                for rid, trip in payload["deliveries"].items()
+                if rid in ids
+            },
         }
     return District.model_validate({**payload, "version": version})
 

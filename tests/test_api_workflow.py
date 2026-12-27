@@ -92,3 +92,92 @@ def test_changed_trip_requires_replanning(action, change):
             **request,
         )
     assert data == before
+
+
+def test_legacy_import_replays_but_cannot_be_reissued():
+    from packages.logistics.conflicts import Conflict, Reason
+
+    data = district()
+    initialize(data)
+    legacy = adapter.validate_python(
+        {
+            "action": "import",
+            "version": 1,
+            "key": "previous",
+            "edge_id": "short",
+            "reason": "Training exercise",
+        }
+    )
+    with pytest.raises(Conflict) as error:
+        apply(data, legacy, Role.ANALYST)
+    assert error.value.reason == Reason.EVIDENCE
+    assert data["clock"] == district()["clock"]
+    apply(data, legacy, Role.ANALYST, historical=True)
+    assert data["statuses"]["short"] == "review"
+    assert data["evidence"][-1]["source"] == "radar"
+
+
+def test_partial_return_only_after_confirmed_depot_handoff():
+    from packages.logistics.conflicts import Conflict, Reason
+    from packages.logistics.planner import candidates
+
+    # An independent depot handoff fixture, not an invented reverse trip
+    # through the one-way Kuttanad graph.
+    data = district()
+    initialize(data)
+    data["custody_policy"] = "truck-v1"
+    data["inventory"]["water_kits"] = 50
+    data["reservations"]["request-1"] = {"truck_id": "truck-1", "kits": 10}
+    trip = data["deliveries"]["request-1"]
+    trip.update(
+        state="partial",
+        truck_id="truck-1",
+        location="depot",
+        loaded=True,
+        received=70,
+        outstanding=10,
+    )
+    resolution = {
+        "request_id": "request-1",
+        "reason": "Returned to store",
+        "confirm": True,
+        "resolution": "return",
+        "followup_id": "balance",
+    }
+    assert candidates(data)[2] == 40
+    data["vehicles"][0]["location"] = "shelter-1"
+    with pytest.raises(Conflict) as error:
+        run(data, Role.COORDINATOR, "reconcile", **resolution)
+    assert error.value.reason == Reason.VEHICLE
+    data["vehicles"][0]["location"] = "depot"
+    run(data, Role.COORDINATOR, "reconcile", **resolution)
+    offers, pending, free = candidates(data)
+    assert free == 50
+    assert "request-1" not in pending
+    assert pending["balance"]["kits"] == 10
+    assert any(offer["request_id"] == "balance" for offer in offers)
+    assert data["deliveries"]["request-1"]["received"] == 70
+    assert not data["reservations"]
+
+
+@pytest.mark.parametrize("kits", [80, 81, 11])
+def test_over_receipt_in_custody_cannot_consume_more_than_the_balance(kits):
+    data = district()
+    data["custody_policy"] = "truck-v1"
+    initialize(data)
+    req = {"request_id": "request-1"}
+    run(data, Role.COORDINATOR, "plan", truck_id="truck-1", **req)
+    run(data, Role.COORDINATOR, "approve", **req)
+    run(data, Role.DRIVER, "depart", **req)
+    run(data, Role.DRIVER, "position", location="shelter-1", **req)
+    run(data, Role.DRIVER, "receipt", kits=70, **req)
+    before = deepcopy(data)
+    with pytest.raises(ValueError):
+        run(data, Role.DRIVER, "receipt", kits=kits, **req)
+    assert data == before
+    run(data, Role.DRIVER, "receipt", kits=5, **req)
+    assert data["deliveries"]["request-1"]["outstanding"] == 5
+    assert data["reservations"]["request-1"]["kits"] == 5
+    run(data, Role.DRIVER, "receipt", kits=5, **req)
+    assert data["deliveries"]["request-1"]["state"] == "received"
+    assert data["inventory"]["water_kits"] == 40

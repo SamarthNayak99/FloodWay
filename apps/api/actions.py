@@ -7,8 +7,10 @@ from sqlalchemy import Connection, text
 from apps.api.auth import identity, require
 from apps.api.domain import PERMISSIONS, Action, District, Role
 from apps.api.field import assigned, view
+from apps.api.projections import RouteOptions
 from apps.api.storage import audit, engine
 from apps.api.workflow import Command, Observation, apply, initialize, routes
+from packages.logistics.conflicts import Conflict, Reason
 
 router = APIRouter(prefix="/v1")
 
@@ -30,14 +32,14 @@ def load(connection: Connection, *, lock: bool = False) -> tuple[int, dict]:
     return row.version, row.payload
 
 
-@router.get("/district")
+@router.get("/district", response_model_exclude_unset=True)
 def district(actor: Annotated[Role, Depends(require(Action.VIEW))]) -> District:
     with engine().connect() as connection:
         version, payload = load(connection)
     return view(actor, payload, version)
 
 
-@router.get("/routes")
+@router.get("/routes", response_model=RouteOptions)
 def get_routes(
     actor: Annotated[Role, Depends(require(Action.VIEW))],
     source: str = "depot",
@@ -46,7 +48,22 @@ def get_routes(
     with engine().connect() as connection:
         version, payload = load(connection)
     try:
-        return {**routes(payload, source, target), "version": version}
+        result = routes(payload, source, target)
+        excluded = {}
+        for edge in payload["edges"]:
+            key = edge["id"]
+            if key not in result["unresolved"]:
+                continue
+            status = payload["statuses"].get(key, "unknown")
+            excluded[key] = (
+                "boundary" if edge["boundary"] and status != "closed" else status
+            )
+        return {
+            **result,
+            "version": version,
+            "selected": result["routes"][0] if result["routes"] else None,
+            "exclusions": excluded,
+        }
     except ValueError:
         raise HTTPException(422, "Invalid route") from None
 
@@ -58,6 +75,8 @@ def summary(payload: dict, command: Command) -> dict:
         "clock": payload["clock"],
         "request": rid,
         "state": payload["deliveries"].get(rid, {}).get("state"),
+        "reconciliation": payload["deliveries"].get(rid, {}).get("reconciliation"),
+        "followup_id": payload["deliveries"].get(rid, {}).get("followup_id"),
         "edge": edge_id,
         "status": payload["statuses"].get(edge_id),
         "inventory": payload["inventory"]["water_kits"],
@@ -68,7 +87,7 @@ def summary(payload: dict, command: Command) -> dict:
     }
 
 
-@router.post("/actions")
+@router.post("/actions", response_model_exclude_unset=True)
 def execute(command: Command, actor: Annotated[Role, Depends(identity)]) -> District:
     if isinstance(command, Observation) and command.coordinate:
         command.coordinate.lon = round(command.coordinate.lon, 3)
@@ -90,8 +109,15 @@ def execute(command: Command, actor: Annotated[Role, Depends(identity)]) -> Dist
         )
         if duplicate:
             return view(actor, payload, version)
-        if duplicate is False or command.version != version:
-            raise HTTPException(409, "Operation conflict or stale version")
+        if duplicate is False:
+            raise Conflict(
+                Reason.DUPLICATE, "This operation key was used for a different action."
+            )
+        if command.version != version:
+            raise Conflict(
+                Reason.STALE,
+                "The district changed. Refresh and review the current revision.",
+            )
         if (
             actor == Role.DRIVER
             and hasattr(command, "request_id")
@@ -101,8 +127,12 @@ def execute(command: Command, actor: Annotated[Role, Depends(identity)]) -> Dist
         before = summary(payload, command)
         try:
             apply(payload, command, actor)
+        except Conflict:
+            raise
         except ValueError:
-            raise HTTPException(409, "Cannot apply action to current state") from None
+            raise Conflict(
+                Reason.STATE, "This action is unavailable in the current state."
+            ) from None
         result = District.model_validate({**payload, "version": version + 1})
         connection.execute(
             text("""UPDATE scenario SET version=version+1,

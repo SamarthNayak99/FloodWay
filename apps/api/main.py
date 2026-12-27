@@ -6,6 +6,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from pydantic import computed_field
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -15,6 +16,7 @@ from apps.api.actions import router
 from apps.api.auth import require
 from apps.api.domain import Action, Contract, Error, Role
 from apps.api.storage import engine
+from packages.logistics.conflicts import Conflict
 
 app = FastAPI(
     title="FloodWay simulation",
@@ -29,8 +31,18 @@ async def http_error(request: Request, exc: StarletteHTTPException) -> JSONRespo
         status_code=exc.status_code,
         content=Error(
             code=HTTPStatus(exc.status_code).name.lower(), message=exc.detail
-        ).model_dump(),
+        ).model_dump(exclude_none=True),
         headers=exc.headers,
+    )
+
+
+@app.exception_handler(Conflict)
+async def operation_conflict(request: Request, exc: Conflict) -> JSONResponse:
+    return JSONResponse(
+        status_code=409,
+        content=Error(
+            code="conflict", message=str(exc), reason=exc.reason
+        ).model_dump(),
     )
 
 
@@ -40,7 +52,9 @@ async def invalid_request(
 ) -> JSONResponse:
     return JSONResponse(
         status_code=422,
-        content=Error(code="invalid_input", message="Invalid request").model_dump(),
+        content=Error(code="invalid_input", message="Invalid request").model_dump(
+            exclude_none=True
+        ),
     )
 
 
@@ -48,7 +62,9 @@ async def invalid_request(
 async def storage_error(request: Request, exc: SQLAlchemyError) -> JSONResponse:
     return JSONResponse(
         status_code=503,
-        content=Error(code="unavailable", message="Storage unavailable").model_dump(),
+        content=Error(code="unavailable", message="Storage unavailable").model_dump(
+            exclude_none=True
+        ),
     )
 
 
@@ -74,6 +90,12 @@ class AuditEvent(Contract):
     reason: str
     before_state: dict
     after_state: dict
+
+    @computed_field
+    @property
+    def new_holds(self) -> list[str]:
+        previous = set(self.before_state.get("holds", []))
+        return sorted(set(self.after_state.get("holds", [])) - previous)
 
 
 @app.get("/v1/audit")

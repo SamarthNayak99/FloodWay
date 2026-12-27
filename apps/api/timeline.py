@@ -13,6 +13,7 @@ from apps.api.auth import identity
 from apps.api.domain import Contract, District, Role
 from apps.api.exposure import POPULATION
 from apps.api.field import assigned
+from apps.api.projections import FleetProposal
 from apps.api.storage import engine
 from apps.api.workflow import Command, apply, initialize
 from data.district import district
@@ -30,7 +31,7 @@ def observer(role: Annotated[Role, Depends(identity)]) -> Role:
     return role
 
 
-@router.get("/fleet")
+@router.get("/fleet", response_model=FleetProposal)
 def fleet(actor: Annotated[Role, Depends(observer)], baseline: bool = False) -> dict:
     with engine().connect() as conn:
         version, payload = load(conn)
@@ -159,6 +160,10 @@ def reconstruct(
     if not seed:
         raise HTTPException(404, "Unknown scenario")
     snapshot = district(seed["seed"])
+    # A policy is fixed at seed time. Never reinterpret existing journals
+    # when starting the server with different exercise settings.
+    if "custody_policy" in seed:
+        snapshot["custody_policy"] = seed["custody_policy"]
     initialize(snapshot)
     journal = connection.execute(
         text("""
@@ -174,7 +179,7 @@ def reconstruct(
         operation = command_schema.validate_python(row.command)
         if row.version != cursor + 1 or operation.version != cursor:
             raise HTTPException(409, "Incomplete scenario history")
-        apply(snapshot, operation, Role(row.actor))
+        apply(snapshot, operation, Role(row.actor), historical=True)
         cursor += 1
         if visit:
             visit(cursor, snapshot)
@@ -183,7 +188,7 @@ def reconstruct(
     return District.model_validate({**snapshot, "version": version})
 
 
-@router.get("/replay")
+@router.get("/replay", response_model_exclude_unset=True)
 def replay(
     actor: Annotated[Role, Depends(observer)],
     version: Annotated[int, Query(ge=1, le=2**63 - 1)] = 1,

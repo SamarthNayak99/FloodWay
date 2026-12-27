@@ -28,11 +28,18 @@ def candidates(payload: dict) -> tuple[list, dict, int]:
     for request in payload["requests"]:
         rid = request["id"]
         delivery = payload.get("deliveries", {}).get(rid, {})
-        if rid in holds or delivery.get("state") in (
-            "received",
-            "cancelled",
-            "dispatched",
-            "approved",
+        # A partial load is still demand until receipt. After reconciliation
+        # only its linked follow-up represents the balance.
+        if (
+            delivery.get("followup_id")
+            or (rid in holds and delivery.get("state") != "partial")
+            or delivery.get("state")
+            in (
+                "received",
+                "cancelled",
+                "dispatched",
+                "approved",
+            )
         ):
             continue
         kits = request["kits"] - delivery.get("received", 0)

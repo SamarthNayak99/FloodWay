@@ -1,9 +1,11 @@
 """Public types and invariants shared by the simulation endpoints."""
 
 from enum import StrEnum
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from packages.logistics.conflicts import Reason
 
 
 class Contract(BaseModel):
@@ -37,6 +39,8 @@ class Action(StrEnum):
     CLOSE = "close"
     WITHDRAW = "withdraw"
     IMPORT = "import"
+    INJECT = "inject"
+    RECONCILE = "reconcile"
     REPLAY = "replay"
     AUDIT = "audit"
 
@@ -48,6 +52,7 @@ PERMISSIONS = {
         Action.PLAN,
         Action.APPROVE,
         Action.CANCEL,
+        Action.RECONCILE,
         Action.REPORT,
         Action.AUDIT,
     },
@@ -60,7 +65,7 @@ PERMISSIONS = {
     },
     Role.INSPECTOR: {Action.VIEW, Action.REPORT, Action.VERIFY},
     Role.AUTHORITY: {Action.VIEW, Action.CLOSE, Action.WITHDRAW},
-    Role.ANALYST: {Action.VIEW, Action.IMPORT, Action.REPLAY},
+    Role.ANALYST: {Action.VIEW, Action.IMPORT, Action.INJECT, Action.REPLAY},
 }
 
 
@@ -101,6 +106,7 @@ class Transition(Contract):
 class Error(Contract):
     code: str
     message: str
+    reason: Reason | None = None
 
 
 class Location(Coordinate):
@@ -132,9 +138,64 @@ class Demand(Contract):
     destination: str
     kits: int = Field(gt=0)
     priority: int = Field(gt=0)
+    followup_of: str | None = None
+
+
+class Route(Contract):
+    minutes: int = Field(gt=0)
+    edges: list[str]
+
+
+class TripPlan(Route):
+    version: int
+    truck_id: str
+    location: str
+
+
+class Reconciliation(Contract):
+    resolution: Literal["return", "loss"]
+    kits: int = Field(gt=0)
+    reason: str
+    actor: Role
+    version: int
+
+
+class Delivery(Contract):
+    state: State
+    truck_id: str | None
+    location: str | None
+    plans: list[TripPlan]
+    remaining: list[str]
+    received: int = Field(ge=0)
+    loaded: bool
+    outstanding: int | None = Field(default=None, ge=0)
+    followup_id: str | None = None
+    reconciliation: Reconciliation | None = None
+
+
+class Reservation(Contract):
+    truck_id: str
+    kits: int = Field(gt=0)
+
+
+class Evidence(Contract):
+    edge_id: str
+    coordinate: Coordinate | None
+    source: Literal["radar", "field", "exercise"]
+    action: Action
+    observer: Role
+    captured_at: str
+    ingested_at: str
+    expires_at: str | None
+    direction: tuple[str, str]
+    vehicle: str
+    reason: str
+    verifier: Role | None
+    warning: bool
 
 
 class District(Contract):
+    custody_policy: Literal["truck-v1"] | None = None
     version: int = Field(gt=0)
     simulated: bool
     seed: int
@@ -145,6 +206,6 @@ class District(Contract):
     vehicles: list[Vehicle]
     requests: list[Demand]
     statuses: dict[str, str] = Field(default_factory=dict)
-    deliveries: dict[str, dict] = Field(default_factory=dict)
-    reservations: dict[str, dict] = Field(default_factory=dict)
-    evidence: list[dict] = Field(default_factory=list)
+    deliveries: dict[str, Delivery] = Field(default_factory=dict)
+    reservations: dict[str, Reservation] = Field(default_factory=dict)
+    evidence: list[Evidence] = Field(default_factory=list)
