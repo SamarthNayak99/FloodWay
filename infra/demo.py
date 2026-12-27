@@ -13,7 +13,7 @@ from typing import Annotated
 import uvicorn
 from alembic import command
 from alembic.config import Config
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -68,19 +68,21 @@ def matches_etag(request: Request, tag: str) -> bool:
 
 
 def atlas_file(directory: Path, name: str) -> FileResponse:
-    if name not in ASSETS or not regular(directory / name):
+    limit = MAX_MANIFEST_BYTES if name == "manifest.json" else MAX_ASSET_BYTES
+    path = directory / name
+    if name not in ASSETS or not regular(path) or path.stat().st_size > limit:
         raise HTTPException(404, "Atlas asset unavailable")
-    return FileResponse(directory / name)
+    return FileResponse(path, headers={"Cache-Control": "private, no-cache"})
 
 
 def read_router(directory: Path) -> AtlasRouter | None:
+    manifest = json.loads(bounded_read(directory / "manifest.json", MAX_MANIFEST_BYTES))
     path = directory / "network.json"
-    if not regular(path):
+    if manifest.get("fixture") is True or not regular(path):
         return None
-    manifest = directory / "manifest.json"
-    if not regular(manifest):
-        raise ValueError("Missing atlas manifest")
-    return AtlasRouter.read(path, bounds=json.loads(manifest.read_text())["bounds"])
+    return AtlasRouter(
+        json.loads(bounded_read(path, MAX_ASSET_BYTES)), bounds=manifest["bounds"]
+    )
 
 
 def checked_pack(
@@ -125,7 +127,7 @@ def checked_pack(
     return version, assets, router
 
 
-def configure_atlas(service: FastAPI) -> None:
+def configure_atlas(service: FastAPI | APIRouter) -> None:
     legacy = os.getenv("FLOODWAY_ATLAS_DIR")
     catalog = os.getenv("FLOODWAY_ATLAS_CATALOG")
     if not (legacy or catalog):
@@ -229,6 +231,28 @@ def configure_atlas(service: FastAPI) -> None:
             raise HTTPException(422, str(exc)) from exc
 
 
+def install_optional_atlas(service: FastAPI) -> None:
+    """Publish routes together only after the entire optional catalog validates."""
+    router = APIRouter()
+    try:
+        configure_atlas(router)
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        OverflowError,
+        RecursionError,
+    ):
+        logging.getLogger("uvicorn.error").warning(
+            "Invalid atlas configuration. Atlas disabled until restart."
+        )
+        return
+    if router.routes:
+        service.include_router(router)
+
+
 def build() -> FastAPI:
     if not (console / "index.html").is_file():
         raise RuntimeError("Build apps/console first")
@@ -260,7 +284,7 @@ def build() -> FastAPI:
                 )
             )
 
-    configure_atlas(app)
+    install_optional_atlas(app)
     app.mount("/", StaticFiles(directory=console, html=True))
     return app
 
