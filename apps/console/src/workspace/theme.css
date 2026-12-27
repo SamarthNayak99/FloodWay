@@ -212,9 +212,6 @@ p {
   font-size: 13px;
   margin-top: 22px;
 }
-.entry-diagram {
-  max-height: 235px;
-}
 .shell {
   display: flex;
   flex-direction: column;
@@ -1132,7 +1129,9 @@ summary {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *,
+  *::before,
+  *::after {
     transition: none !important;
     animation: none !important;
   }
