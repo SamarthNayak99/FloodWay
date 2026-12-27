@@ -2,7 +2,8 @@
 
 import itertools
 import json
-from math import cos, radians
+from math import cos, isfinite, radians
+from numbers import Integral, Real
 from pathlib import Path
 
 import networkx as nx
@@ -17,6 +18,8 @@ from packages.geo.radar_exposure import exposure
 
 GEOD = Geod(ellps="WGS84")
 MAX_SNAP_METRES = 250
+# No WGS84 geodesic road segment can exceed roughly half Earth's circumference.
+MAX_SEGMENT_METRES = 20_100_000
 
 
 def write_network(graph, points, raster: Path | None, destination: Path):
@@ -57,17 +60,95 @@ def write_network(graph, points, raster: Path | None, destination: Path):
     )
 
 
+def _finite_values(values, count: int, label: str) -> tuple[float, ...]:
+    error = f"Invalid {label}: expected {count} finite numbers"
+    if (
+        not isinstance(values, (list, tuple, np.ndarray))
+        or (isinstance(values, np.ndarray) and values.ndim != 1)
+        or len(values) != count
+    ):
+        raise ValueError(error)
+    if any(
+        type(value) not in (int, float)
+        and (isinstance(value, bool) or not isinstance(value, Real))
+        for value in values
+    ):
+        raise ValueError(error)
+    try:
+        numbers = tuple(float(value) for value in values)
+    except OverflowError:
+        raise ValueError(error) from None
+    if not all(map(isfinite, numbers)):
+        raise ValueError(error)
+    return numbers
+
+
+def _node_id(value, *, json_key=False) -> int:
+    if type(value) is int:
+        return value
+    if isinstance(value, Integral) and not isinstance(value, bool):
+        return int(value)
+    if json_key and isinstance(value, str):
+        try:
+            node = int(value)
+        except ValueError:
+            pass
+        else:
+            if str(node) == value:
+                return node
+    raise ValueError("Invalid road node ID")
+
+
 class AtlasRouter:
     def __init__(self, dataset: dict, bounds=STUDY):
-        west, south, east, north = bounds
+        west, south, east, north = _finite_values(bounds, 4, "study bounds")
         if not (-180 <= west < east <= 180 and -90 <= south < north <= 90):
             raise ValueError("Invalid study bounds")
-        self.bounds = tuple(bounds)
+        self.bounds = (west, south, east, north)
+        if (
+            not isinstance(dataset, dict)
+            or not isinstance(dataset.get("points"), dict)
+            or not isinstance(dataset.get("edges"), (list, tuple))
+        ):
+            raise TypeError("Invalid road network: expected points and edges")
+
+        self.points = {}
+        for raw_id, point in dataset["points"].items():
+            node = _node_id(raw_id, json_key=True)
+            if node in self.points:
+                raise ValueError("Duplicate road node ID")
+            lon, lat = _finite_values(point, 2, "road node coordinates")
+            if not west <= lon <= east or not south <= lat <= north:
+                raise ValueError("Road network outside configured study bounds")
+            self.points[node] = (lon, lat)
+
         self.graph = nx.DiGraph()
-        self.points = {
-            int(node): tuple(point) for node, point in dataset["points"].items()
-        }
-        for start, end, distance, flood, prior, unknown in dataset["edges"]:
+        for row in dataset["edges"]:
+            if not isinstance(row, (list, tuple)) or len(row) != 6:
+                raise ValueError("Invalid directed road edge record")
+            start, end = (_node_id(node) for node in row[:2])
+            if start not in self.points or end not in self.points:
+                raise ValueError("Road edge references an unknown node")
+            if self.points[start] == self.points[end]:
+                raise ValueError("Road edge has zero-length geometry")
+            distance, flood, prior, unknown = metrics = _finite_values(
+                row[2:], 4, "road edge metrics"
+            )
+            if not 0 < distance <= MAX_SEGMENT_METRES:
+                raise ValueError("Invalid road edge distance")
+            if min(flood, prior, unknown) < 0 or (
+                flood + prior + unknown > distance * (1 + 1e-12)
+            ):
+                raise ValueError(
+                    "Radar exposure must fit within the road edge distance"
+                )
+            existing = self.graph.get_edge_data(start, end)
+            if existing is not None:
+                if metrics != tuple(
+                    existing[key] for key in ("distance", "flood", "prior", "unknown")
+                ):
+                    raise ValueError("Conflicting duplicate directed road edge")
+                continue
             self.graph.add_edge(
                 start, end, distance=distance, flood=flood, prior=prior, unknown=unknown
             )
@@ -83,13 +164,6 @@ class AtlasRouter:
         self.lng, self.lat = np.asarray(
             [self.points[node] for node in self.nodes], dtype=float
         ).T
-        if not np.all(
-            (self.lng >= west)
-            & (self.lng <= east)
-            & (self.lat >= south)
-            & (self.lat <= north)
-        ):
-            raise ValueError("Road network outside configured study bounds")
         self.index = STRtree(make_points(self.lng, self.lat))
 
     @classmethod
@@ -97,7 +171,7 @@ class AtlasRouter:
         return cls(json.loads(path.read_text()), bounds=bounds)
 
     def snap(self, point):
-        lon, lat = point
+        lon, lat = _finite_values(point, 2, "route point")
         west, south, east, north = self.bounds
         if not west <= lon <= east or not south <= lat <= north:
             raise ValueError("Choose both points inside the selected study area.")

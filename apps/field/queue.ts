@@ -48,7 +48,11 @@ export function assignments(d: District) {
   };
 }
 
+const uploads = new WeakMap<Store, Map<string, Promise<void>>>();
+
 export function outbox(db: Store, owner: string) {
+  const active = uploads.get(db) ?? new Map<string, Promise<void>>();
+  uploads.set(db, active);
   db.runSync(
     "CREATE TABLE IF NOT EXISTS cache(owner TEXT PRIMARY KEY,data TEXT NOT NULL)",
   );
@@ -64,13 +68,32 @@ export function outbox(db: Store, owner: string) {
       .map((row) => ({ draft: JSON.parse(row.data), status: row.status }));
   }
   function save(d: District) {
+    if (!Number.isSafeInteger(d.version) || d.version < 1)
+      throw Error("Invalid assignment revision");
     const current = assignments(d);
     db.runSync(
-      "INSERT OR REPLACE INTO cache VALUES (?,?)",
+      `INSERT INTO cache(owner,data) VALUES (?,?)
+       ON CONFLICT(owner) DO UPDATE SET data=excluded.data
+       WHERE json_extract(excluded.data, '$.version') > json_extract(cache.data, '$.version')`,
       owner,
       JSON.stringify(current),
     );
-    return current;
+    // Return the winning snapshot so a delayed response cannot roll back the UI.
+    return cached() ?? current;
+  }
+  function accept(d: District) {
+    const snapshot = save(d);
+    if (snapshot.version > d.version) {
+      throw Error(
+        "Older server revision. Sync again or confirm a restore before resetting the cache.",
+      );
+    }
+    return snapshot;
+  }
+  function resetAfterRestore() {
+    // Quarantine old drafts before clearing data, even if the app exits mid-reset.
+    db.runSync("UPDATE queue SET status='conflict' WHERE owner=?", owner);
+    invalidate();
   }
   function cached(): District | undefined {
     const row = db.getAllSync<{ data: string }>(
@@ -95,7 +118,16 @@ export function outbox(db: Store, owner: string) {
   function discard(id: string) {
     db.runSync("DELETE FROM queue WHERE owner=? AND id=?", owner, id);
   }
-  async function flush(send: (draft: Draft) => Promise<number>) {
+  function flush(send: (draft: Draft) => Promise<number>) {
+    const existing = active.get(owner);
+    if (existing) return existing;
+    const attempt = Promise.resolve()
+      .then(() => upload(send))
+      .finally(() => active.delete(owner));
+    active.set(owner, attempt);
+    return attempt;
+  }
+  async function upload(send: (draft: Draft) => Promise<number>) {
     for (const { draft, status } of pending()) {
       if (status === "conflict") continue;
       const code = await send(draft);
@@ -109,7 +141,17 @@ export function outbox(db: Store, owner: string) {
       else throw Error("Upload paused");
     }
   }
-  return { pending, save, cached, invalidate, enqueue, flush, discard };
+  return {
+    pending,
+    save,
+    accept,
+    cached,
+    invalidate,
+    resetAfterRestore,
+    enqueue,
+    flush,
+    discard,
+  };
 }
 
 // Exercises never transmit actual device coordinates.

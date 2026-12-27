@@ -456,6 +456,7 @@ export default function Atlas({
           <div hidden={panel !== "route"}>
             {manifest.routing && (
               <RoutePlanner
+                bounds={manifest.bounds}
                 token={token}
                 region={region === "legacy" ? undefined : region}
                 radar={hasWater}

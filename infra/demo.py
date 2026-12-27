@@ -27,6 +27,14 @@ from packages.geo.atlas_routing import AtlasRouter
 console = Path(__file__).resolve().parents[1] / "apps/console/dist"
 
 
+# Atlas snapshots stay resident alongside their expanded road graphs.
+MAX_REGIONS = 16
+MAX_CATALOG_BYTES = 64 * 1024
+MAX_MANIFEST_BYTES = 1024 * 1024
+MAX_ASSET_BYTES = 16 * 1024 * 1024
+MAX_PACK_BYTES = 32 * 1024 * 1024
+MAX_TOTAL_BYTES = 128 * 1024 * 1024
+
 ASSETS = {
     "manifest.json",
     "optical.png",
@@ -40,6 +48,23 @@ ASSETS = {
 
 def regular(path: Path) -> bool:
     return path.is_file() and path.resolve() == path
+
+
+def bounded_read(path: Path, limit: int) -> bytes:
+    if not regular(path) or path.stat().st_size > limit:
+        raise ValueError("Missing or oversized atlas file")
+    with path.open("rb") as source:
+        data = source.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("Atlas file grew beyond limit")
+    return data
+
+
+def matches_etag(request: Request, tag: str) -> bool:
+    validators = ",".join(request.headers.getlist("if-none-match")).strip()
+    return validators == "*" or any(
+        value.strip().removeprefix("W/") == tag for value in validators.split(",")
+    )
 
 
 def atlas_file(directory: Path, name: str) -> FileResponse:
@@ -62,7 +87,9 @@ def checked_pack(
     directory: Path, entry: dict
 ) -> tuple[str, dict[str, bytes], AtlasRouter]:
     """Pin one complete dataset at startup, including the bytes used to build the graph."""
-    assets = {"manifest.json": (directory / "manifest.json").read_bytes()}
+    assets = {
+        "manifest.json": bounded_read(directory / "manifest.json", MAX_MANIFEST_BYTES)
+    }
     info = json.loads(assets["manifest.json"])
     version = info.pop("dataset_version", None)
     if any(info.get(key) != entry[key] for key in ("id", "name", "state")):
@@ -79,11 +106,13 @@ def checked_pack(
         or set(info.get("asset_sha256", {})) != expected
     ):
         raise ValueError("Invalid regional asset set")
+    remaining = MAX_PACK_BYTES - len(assets["manifest.json"])
     for name, digest in info["asset_sha256"].items():
         path = directory / name
         if not regular(path):
             raise ValueError("Missing regional asset")
-        data = path.read_bytes()
+        data = bounded_read(path, min(MAX_ASSET_BYTES, remaining))
+        remaining -= len(data)
         if sha256(data).hexdigest() != digest:
             raise ValueError("Changed regional asset")
         assets[name] = data
@@ -118,14 +147,32 @@ def configure_atlas(service: FastAPI) -> None:
         if not regular(root / "catalog.json"):
             raise ValueError("Missing atlas catalog")
         regions = []
-        for entry in json.loads((root / "catalog.json").read_text())["regions"]:
+        tags: dict[tuple[str, str], str] = {}
+        entries = json.loads(bounded_read(root / "catalog.json", MAX_CATALOG_BYTES))[
+            "regions"
+        ]
+        if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_REGIONS:
+            raise ValueError("Invalid region count")
+        total = 0
+        for entry in entries:
             key = entry["id"]
             if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,63}", key) or key in assets:
                 raise ValueError("Invalid or duplicate region")
             folder = root / key
             if not regular(folder / "manifest.json"):
                 raise ValueError("Missing region manifest")
+            # Check aggregate size before loading any asset in this region.
+            sizes = [
+                (folder / name).stat().st_size
+                for name in ASSETS | {"network.json"}
+                if regular(folder / name)
+            ]
+            total += sum(sizes)
+            if sum(sizes) > MAX_PACK_BYTES or total > MAX_TOTAL_BYTES:
+                raise ValueError("Oversized atlas pack")
             versions[key], assets[key], routers[key] = checked_pack(folder, entry)
+            for name, data in assets[key].items():
+                tags[key, name] = '"' + sha256(data).hexdigest() + '"'
             regions.append({field: entry[field] for field in ("id", "name", "state")})
 
         @service.get("/atlas-catalog", include_in_schema=False)
@@ -133,7 +180,9 @@ def configure_atlas(service: FastAPI) -> None:
             return {"regions": regions}
 
         @service.get("/atlas-data/{region}/{name}", include_in_schema=False)
-        def atlas_asset(region: str, name: str, v: str | None = None) -> Response:
+        def atlas_asset(
+            request: Request, region: str, name: str, v: str | None = None
+        ) -> Response:
             if name not in assets.get(region, {}):
                 raise HTTPException(404, "Unknown region asset")
             if v is not None and v != versions[region]:
@@ -143,15 +192,19 @@ def configure_atlas(service: FastAPI) -> None:
                 ".geojson": "application/geo+json",
                 ".png": "image/png",
             }
+            headers = {
+                "ETag": tags[region, name],
+                "X-Dataset-Version": versions[region],
+                "Cache-Control": "private, max-age=86400, immutable"
+                if v
+                else "private, no-cache",
+            }
+            if matches_etag(request, tags[region, name]):
+                return Response(status_code=304, headers=headers)
             return Response(
                 assets[region][name],
                 media_type=mime[Path(name).suffix],
-                headers={
-                    "X-Dataset-Version": versions[region],
-                    "Cache-Control": "private, max-age=86400, immutable"
-                    if v
-                    else "no-store",
-                },
+                headers=headers,
             )
 
     @service.get("/atlas-route", include_in_schema=False)

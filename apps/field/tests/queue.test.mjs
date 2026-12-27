@@ -14,6 +14,7 @@ function open(path) {
   };
   return {
     driver: outbox(store, "a"),
+    sameDriver: outbox(store, "a"),
     other: outbox(store, "b"),
     close: () => db.close(),
   };
@@ -119,5 +120,97 @@ test("revocation clears offline assignments but preserves pending receipts", () 
   assert.equal(driver.cached(), undefined);
   assert.equal(other.cached().version, 1);
   assert.equal(driver.pending()[0].draft.kits, 80);
+  close();
+});
+
+test("overlapping flushes join by store and driver, including failed attempts", async () => {
+  const { driver, sameDriver, other, close } = open(":memory:");
+  const draft = {
+    action: "receipt",
+    key: "r",
+    version: 1,
+    kits: 20,
+    request_id: "a",
+  };
+  driver.enqueue(draft);
+  other.enqueue(draft);
+  let attempts = 0;
+  const first = driver.flush(async () => {
+    attempts++;
+    return 503;
+  });
+  assert.equal(
+    sameDriver.flush(async () => assert.fail("duplicate upload")),
+    first,
+  );
+  await Promise.all([
+    assert.rejects(first, /paused/),
+    other.flush(async () => 200),
+  ]);
+  assert.equal(other.pending().length, 0);
+  assert.equal(driver.pending().length, 1);
+  const success = sameDriver.flush(async () => {
+    attempts++;
+    return 200;
+  });
+  assert.equal(
+    driver.flush(async () => assert.fail("duplicate retry")),
+    success,
+  );
+  await success;
+  assert.equal(attempts, 2);
+  assert.equal(driver.pending().length, 0);
+  close();
+});
+
+test("late snapshots cannot replace cached or displayed assignments", () => {
+  const { driver, sameDriver, other, close } = open(":memory:");
+  const sample = {
+    simulated: true,
+    version: 8,
+    vehicles: [{ id: "truck-1" }],
+    requests: [{ id: "a" }],
+    deliveries: { a: { truck_id: "truck-1", state: "held" } },
+  };
+  const latest = driver.save(sample);
+  const stale = { ...sample, version: 7, requests: [], deliveries: {} };
+  assert.deepEqual(sameDriver.save(stale), latest);
+  assert.deepEqual(driver.cached(), latest);
+  assert.equal(other.save(stale).version, 7);
+  assert.throws(() => driver.save({ ...sample, version: NaN }), /revision/);
+  assert.equal(driver.save({ ...sample, version: 9 }).version, 9);
+  close();
+});
+
+test("server rollback needs explicit reset and old drafts require review", async () => {
+  const { driver, other, close } = open(":memory:");
+  const snapshot = {
+    simulated: true,
+    version: 10,
+    vehicles: [{ id: "truck-1" }],
+    requests: [],
+    deliveries: {},
+  };
+  driver.accept(snapshot);
+  other.accept(snapshot);
+  const draft = {
+    action: "receipt",
+    key: "offline",
+    version: 10,
+    kits: 80,
+    request_id: "a",
+  };
+  driver.enqueue(draft);
+  other.enqueue(draft);
+  const restored = { ...snapshot, version: 3 };
+  assert.throws(() => driver.accept(restored), /Older server revision/);
+  assert.equal(driver.cached().version, 10);
+  driver.resetAfterRestore();
+  assert.equal(driver.cached(), undefined);
+  assert.equal(driver.accept(restored).version, 3);
+  assert.deepEqual(driver.pending(), [{ draft, status: "conflict" }]);
+  await driver.flush(async () => assert.fail("no replay across restore"));
+  assert.equal(other.cached().version, 10);
+  assert.equal(other.pending()[0].status, "pending");
   close();
 });

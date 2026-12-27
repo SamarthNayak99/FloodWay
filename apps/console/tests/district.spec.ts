@@ -230,6 +230,15 @@ test("accessibility history follows the selected replay revision", async ({
     },
   });
   expect(report.history.history).toHaveLength(1);
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download history CSV" }).click();
+  const csv = await download;
+  expect(csv.suggestedFilename()).toBe("floodway-simulation-through-1.csv");
+  const rows = (await readFile(await csv.path(), "utf8")).split("\r\n");
+  expect(rows).toHaveLength(2);
+  expect(rows[1]).toBe(
+    "1," + new Date(district.clock).toISOString() + ",180,0,0,180,0,120,false",
+  );
 });
 
 test("fleet badges and accessible positions follow the assigned truck", async ({
@@ -328,11 +337,16 @@ test("switches atlas regions and rejects routes from a different data version", 
   await page.route("**/atlas-catalog", (route) =>
     route.fulfill({ json: { regions } }),
   );
+  let failOnce = true;
   await page.route("**/atlas-data/**", (route) => {
     const parts = new URL(route.request().url()).pathname.split("/");
     const index = regions.findIndex((item) => item.id === parts[2]);
     const [from, to] = anchor(bounds[index]);
     if (parts[3] === "manifest.json") {
+      if (failOnce) {
+        failOnce = false;
+        return route.fulfill({ status: 503 });
+      }
       return route.fulfill({
         json: {
           ...regions[index],
@@ -377,12 +391,24 @@ test("switches atlas regions and rejects routes from a different data version", 
   });
 
   await open(page);
+  await page.getByRole("button", { name: "Retry map" }).click();
   await expect(page.getByRole("heading", { name: "Kuttanad" })).toBeVisible();
   await page.getByRole("button", { name: "Calculate routes" }).click();
   await expect(
     page.getByRole("button", { name: "Shortest · 8.70 km" }),
   ).toBeVisible();
 
+  const start = page.getByLabel("Start", { exact: true });
+  const end = page.getByLabel("Destination", { exact: true });
+  const initial = await start.inputValue();
+  const destination = await end.inputValue();
+  await page.getByRole("button", { name: "Swap points" }).click();
+  await expect(start).toHaveValue(destination);
+  await expect(end).toHaveValue(initial);
+  await expect(page.getByRole("button", { name: /Shortest/ })).toHaveCount(0);
+  await start.fill("0, 0");
+  await page.getByRole("button", { name: "Calculate routes" }).click();
+  await expect(page.getByText(/inside the selected study area/)).toBeVisible();
   await page.getByLabel("Study area").selectOption("guwahati");
   await expect(page.getByRole("heading", { name: "Guwahati" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Shortest/ })).toHaveCount(0);

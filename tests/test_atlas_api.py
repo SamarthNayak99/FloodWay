@@ -157,3 +157,49 @@ def test_pack_rejects_swapped_manifest(tmp_path, monkeypatch):
     (tmp_path / "kuttanad").rename(tmp_path / "guwahati")
     with pytest.raises(ValueError, match="Region"):
         service(monkeypatch)
+
+
+def pilot(tmp_path, monkeypatch):
+    monkeypatch.setenv("FLOODWAY_ATLAS_CATALOG", str(tmp_path))
+    key = "guwahati"
+    entry = {"id": key, "name": "Guwahati", "state": "Assam"}
+    (tmp_path / "catalog.json").write_text(json.dumps({"regions": [entry]}))
+    region_assets(tmp_path / key, 91.71, 26.14)
+
+
+def test_etag_revalidation(tmp_path, monkeypatch):
+    pilot(tmp_path, monkeypatch)
+    client, _ = service(monkeypatch)
+    for name in ("manifest.json", "roads.geojson", "optical.png"):
+        url = "/atlas-data/guwahati/" + name
+        original = client.get(url)
+        tag = original.headers["etag"]
+        assert "no-cache" in original.headers["cache-control"]
+        for match in (tag, "*", f'"old", W/{tag}'):
+            result = client.get(url, headers={"If-None-Match": match})
+            assert result.status_code == 304 and not result.content
+            assert result.headers["etag"] == tag
+        for other in ('"old"', '"x,*,y"'):
+            assert client.get(url, headers={"If-None-Match": other}).status_code == 200
+        assert (
+            client.get(url + "?v=stale", headers={"If-None-Match": tag}).status_code
+            == 409
+        )
+
+
+@pytest.mark.parametrize(
+    "limit",
+    [
+        "MAX_CATALOG_BYTES",
+        "MAX_MANIFEST_BYTES",
+        "MAX_REGIONS",
+        "MAX_PACK_BYTES",
+        "MAX_TOTAL_BYTES",
+        "MAX_ASSET_BYTES",
+    ],
+)
+def test_startup_size_guards(tmp_path, monkeypatch, limit):
+    pilot(tmp_path, monkeypatch)
+    monkeypatch.setattr("infra.demo." + limit, 0)
+    with pytest.raises(ValueError, match="oversized|Oversized|region count"):
+        service(monkeypatch)

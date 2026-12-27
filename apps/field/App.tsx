@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
   SafeAreaView,
   ScrollView,
@@ -8,6 +8,7 @@ import {
   Button,
   StyleSheet,
   ActivityIndicator,
+  Alert,
 } from "react-native";
 import { openDatabaseSync } from "expo-sqlite";
 import * as Crypto from "expo-crypto";
@@ -93,6 +94,7 @@ function Field({
 }) {
   const [data, setData] = useState(queue.cached);
   const [items, setItems] = useState(queue.pending);
+  const running = useRef(false);
   const [busy, setBusy] = useState(false);
   const [message, say] = useState("");
   const [online, connect] = useState(false);
@@ -134,11 +136,12 @@ function Field({
     }
     const fresh = await send("district");
     if (!fresh.ok) throw Error();
-    setData(queue.save(await fresh.json()));
+    setData(queue.accept(await fresh.json()));
     connect(true);
   }
   async function task(run: () => Promise<void>) {
-    if (busy) return;
+    if (running.current) return;
+    running.current = true;
     setBusy(true);
     say("");
     try {
@@ -147,16 +150,41 @@ function Field({
       connect(false);
       say(
         e instanceof Error &&
-          /^(Access denied|Driver access|Choose |Upload |Action |Use )/.test(
+          /^(Older server revision|Access denied|Driver access|Choose |Upload |Action |Use )/.test(
             e.message,
           )
           ? e.message
           : "Connection unavailable. Review cached assignments and retry sync.",
       );
     } finally {
-      setItems(queue.pending());
+      running.current = false;
       setBusy(false);
+      setItems(queue.pending());
     }
+  }
+  function reset() {
+    if (running.current) return;
+    Alert.alert(
+      "Reset cached assignments?",
+      "Only reset after the coordinator confirms a server restore. Offline assignments will be removed. All saved drafts stay on this device for review and will not upload automatically.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Reset cache",
+          style: "destructive",
+          onPress: () =>
+            task(async () => {
+              queue.resetAfterRestore();
+              setData(undefined);
+              setKits({});
+              connect(false);
+              say(
+                "Cache reset. Sync to load assignments and review saved drafts.",
+              );
+            }),
+        },
+      ],
+    );
   }
   function sync() {
     return task(async () => {
@@ -185,7 +213,7 @@ function Field({
       });
       if (!response.ok)
         throw Error("Action not confirmed. Sync before moving.");
-      setData(queue.save(await response.json()));
+      setData(queue.accept(await response.json()));
     });
   }
   async function photo(id: string) {
@@ -238,8 +266,24 @@ function Field({
     <>
       <View style={s.row}>
         <Button onPress={sync} disabled={busy} title="Sync now" />
-        <Button title="Sign out" disabled={busy} onPress={logout} />
+        <Button
+          title="Sign out"
+          disabled={busy}
+          onPress={() => {
+            if (!running.current) {
+              running.current = true;
+              logout();
+            }
+          }}
+        />
       </View>
+      {data && (
+        <Button
+          title="Reset assignment cache"
+          disabled={busy}
+          onPress={reset}
+        />
+      )}
       {busy && <ActivityIndicator />}
       <Text accessibilityLiveRegion="polite">{message}</Text>
       {data && (
@@ -393,12 +437,12 @@ function Field({
               {status === "conflict" && (
                 <>
                   <Text>
-                    Compare the latest assignment. Discard this rejected draft
-                    and re-enter only if still valid.
+                    Compare the latest assignment. Discard this draft and
+                    re-enter only if still valid.
                   </Text>
                   <Button
                     disabled={busy || !online}
-                    title="Discard rejected draft"
+                    title="Discard draft after review"
                     onPress={() => {
                       queue.discard(draft.key);
                       setItems(queue.pending());

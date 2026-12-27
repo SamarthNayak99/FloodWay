@@ -31,7 +31,7 @@ const parsePoint = (text: string): Coordinate => {
   const values = text.split(",").map((value) => value.trim());
   if (
     values.length !== 2 ||
-    values.some((value) => !value || !Number.isFinite(Number(value)))
+    values.some((value) => !/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(value))
   ) {
     throw new Error("Enter longitude and latitude separated by a comma.");
   }
@@ -39,6 +39,7 @@ const parsePoint = (text: string): Coordinate => {
 };
 
 export default function AtlasRouter({
+  bounds,
   token,
   region,
   radar,
@@ -50,6 +51,7 @@ export default function AtlasRouter({
   picked,
   onRoute,
 }: {
+  bounds: [number, number, number, number];
   token: string;
   region?: string;
   radar: boolean;
@@ -92,6 +94,12 @@ export default function AtlasRouter({
     onRoute(null);
   }
 
+  function reverse() {
+    setPicking(null);
+    change("start", end);
+    setEnd(start);
+  }
+
   async function calculate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     request.current?.abort();
@@ -105,6 +113,14 @@ export default function AtlasRouter({
     try {
       const [startLon, startLat] = parsePoint(start);
       const [endLon, endLat] = parsePoint(end);
+      const [west, south, east, north] = bounds;
+      for (const [lon, lat] of [
+        [startLon, startLat],
+        [endLon, endLat],
+      ]) {
+        if (lon < west || lon > east || lat < south || lat > north)
+          throw new Error("Choose both points inside the selected study area.");
+      }
       const query = new URLSearchParams({
         start_lon: String(startLon),
         start_lat: String(startLat),
@@ -183,7 +199,12 @@ export default function AtlasRouter({
 
   return (
     <div className="atlas-panel-group atlas-routing">
-      <h2>Plan a route</h2>
+      <div className="atlas-route-field">
+        <h2>Plan a route</h2>
+        <button type="button" onClick={reverse}>
+          Swap points
+        </button>
+      </div>
       <form onSubmit={calculate}>
         {(["start", "end"] as const).map((endpoint) => (
           <div className="atlas-route-field" key={endpoint}>

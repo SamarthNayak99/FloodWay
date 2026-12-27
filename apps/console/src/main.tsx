@@ -119,6 +119,7 @@ function App() {
   }>();
   const [regions, setRegions] = useState<AtlasRegion[]>([]);
   const [region, setRegion] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [atlasIssue, setAtlasIssue] = useState("");
   const [session, setSession] = useState<{
     district: District;
@@ -176,7 +177,7 @@ function App() {
           setAtlasIssue("This regional data pack could not load.");
       });
     return () => controller.abort();
-  }, [region]);
+  }, [region, loadAttempt]);
   const atlas = selection?.region === region ? selection.manifest : undefined;
   const activeView = view ?? (atlas || regions.length ? "atlas" : "overview");
   const atlasActive = Boolean(session && activeView === "atlas");
@@ -282,6 +283,11 @@ function App() {
                   <p role={atlasIssue ? "alert" : "status"}>
                     {atlasIssue || "Loading study area…"}
                   </p>
+                  {atlasIssue && (
+                    <button onClick={() => setLoadAttempt((n) => n + 1)}>
+                      Retry map
+                    </button>
+                  )}
                   {atlasIssue && (
                     <label>
                       Study area{" "}

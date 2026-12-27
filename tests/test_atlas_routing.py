@@ -94,3 +94,76 @@ def test_index_matches_full_geodesic_search():
                 router.snap((lon, lat))
         else:
             assert router.snap((lon, lat)) == (int(np.argmin(dist)), round(min(dist)))
+
+
+@pytest.mark.parametrize(
+    ("point", "message"),
+    [
+        ((76.38,), "coordinates"),
+        ((76.38, 9.41, 12), "coordinates"),
+        (("76.38", 9.41), "coordinates"),
+        ((76.38, float("nan")), "coordinates"),
+        ((True, 9.41), "coordinates"),
+        ((76.38, float("inf")), "coordinates"),
+        ((76.48, 9.41), "outside"),
+    ],
+)
+def test_rejects_invalid_node_geometry(point, message):
+    with pytest.raises(ValueError, match=message):
+        AtlasRouter(
+            {
+                "points": {"1": point, "2": (76.39, 9.41)},
+                "edges": [[1, 2, 1000, 0, 0, 0]],
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    ("edge", "message"),
+    [
+        ([1, 2, 1000, 0, 0], "record"),
+        ([1, 3, 1000, 0, 0, 0], "unknown node"),
+        ([True, 2, 1000, 0, 0, 0], "node ID"),
+        ([1, 1, 1000, 0, 0, 0], "zero-length"),
+        ([1, 2, -1000, 0, 0, 0], "distance"),
+        ([1, 2, 0, 0, 0, 0], "distance"),
+        ([1, 2, 21_000_000, 0, 0, 0], "distance"),
+        ([1, 2, float("inf"), 0, 0, 0], "metrics"),
+        ([1, 2, 1000, float("nan"), 0, 0], "metrics"),
+        ([1, 2, 1000, 10**400, 0, 0], "metrics"),
+        ([1, 2, 1000, -1, 0, 5], "exposure"),
+        ([1, 2, 1000, 800, 200, 1], "exposure"),
+        ([1, 2, 1000, 1e308, 1e308, 1e308], "exposure"),
+    ],
+)
+def test_rejects_invalid_edge_records(edge, message):
+    with pytest.raises(ValueError, match=message):
+        AtlasRouter({"points": {1: (76.38, 9.41), 2: (76.39, 9.41)}, "edges": [edge]})
+
+
+def test_rejects_aliased_ids_and_coincident_distinct_nodes():
+    point = (76.38, 9.41)
+    with pytest.raises(ValueError, match="Duplicate road node ID"):
+        AtlasRouter(
+            {"points": {"1": point, 1: point}, "edges": [[1, 1, 1000, 0, 0, 0]]}
+        )
+    with pytest.raises(ValueError, match="zero-length"):
+        AtlasRouter({"points": {1: point, 2: point}, "edges": [[1, 2, 1000, 0, 0, 0]]})
+
+
+def test_identical_edges_deduplicate_but_conflicting_edges_never_override():
+    a, b = (76.38, 9.41), (76.39, 9.41)
+    points = {"1": a, "2": b}
+    flooded = [1, 2, 1000, 200, 0, 0]
+    clear = [1, 2, 1000, 0, 0, 0]
+    router = AtlasRouter(
+        {"points": points, "edges": [flooded, list(flooded), [2, 1, 1000, 0, 0, 0]]}
+    )
+    assert router.graph.number_of_edges() == 2
+    assert router.route(a, b)["screened"] is None
+    assert router.route(b, a)["screened"]["distance_m"] == 1000
+    for conflicting in ([flooded, clear], [clear, flooded]):
+        with pytest.raises(
+            ValueError, match="Conflicting duplicate directed road edge"
+        ):
+            AtlasRouter({"points": points, "edges": conflicting})
