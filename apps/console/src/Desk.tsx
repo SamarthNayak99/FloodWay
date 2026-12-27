@@ -5,6 +5,7 @@ type Audit = {
   reason: string;
   version: number;
   actor: string;
+  new_holds?: string[];
   after_state: { request?: string; state?: string; holds?: string[] };
 };
 type Options = { routes: Route[]; unresolved: string[]; version: number };
@@ -295,7 +296,7 @@ export default function Desk({
                         (a) =>
                           a.after_state.request === rid ||
                           a.reason === "seed" ||
-                          a.after_state.holds?.includes(rid),
+                          a.new_holds?.includes(rid),
                       )
                       .map((a) => (
                         <li key={a.version}>

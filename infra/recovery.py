@@ -185,6 +185,7 @@ try {
  await page.goto(process.env.DEMO);
  await page.getByLabel('Access token').fill(process.env.DEMO_TOKEN);
  await page.getByRole('button',{name:'Open console'}).click();
+ await page.getByRole('button',{name:'Location directory'}).click();
  await page.getByRole('table',{name:'District locations'}).waitFor();
 } finally {await browser.close()}
 """,
