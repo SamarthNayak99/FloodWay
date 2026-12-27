@@ -1,5 +1,7 @@
 name: Check
-on: [workflow_dispatch]
+on:
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -55,13 +57,14 @@ jobs:
         run: |
           createdb --template=template0 floodway_clean
           make setup doctor frontend check e2e field-test recovery
+          npm run sample --prefix apps/console
         env:
           PGHOST: 127.0.0.1
           PGPORT: ${{ job.services.postgis.ports[5432] }}
           PGUSER: postgres
           TEST_DATABASE_URL: postgresql+psycopg://postgres@127.0.0.1:${{ job.services.postgis.ports[5432] }}/floodway_clean
   android:
-    if: github.event.repository.private == false
+    if: github.event_name == 'workflow_dispatch' && github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     services:
