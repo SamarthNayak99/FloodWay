@@ -5,8 +5,11 @@ export interface Store {
 export type Trip = {
   state: string;
   truck_id: string;
-  location: string;
+  location: string | null;
   remaining: string[];
+  received?: number;
+  outstanding?: number;
+  loaded?: boolean;
 };
 export type District = {
   simulated: true;
@@ -14,7 +17,11 @@ export type District = {
   clock: string;
   requests: { id: string; destination: string; kits: number }[];
   deliveries: Record<string, Trip>;
-  edges: { id: string; target: string }[];
+  edges: { id: string; source?: string; target: string }[];
+  locations?: { id: string; name: string }[];
+  statuses?: Record<string, string>;
+  custody_policy?: string;
+  syncedAt?: number;
   vehicles: { id: string }[];
 };
 type Command =
@@ -40,7 +47,16 @@ export function assignments(d: District) {
     version: d.version,
     clock: d.clock,
     vehicles: d.vehicles,
-    edges: d.edges,
+    // Only cache the labels and direction the driver needs. Earlier cache
+    // rows have neither labels nor a local sync timestamp.
+    edges: (d.edges ?? []).map(({ id, source, target }) => ({
+      id,
+      source,
+      target,
+    })),
+    locations: (d.locations ?? []).map(({ id, name }) => ({ id, name })),
+    statuses: d.statuses,
+    custody_policy: d.custody_policy,
     requests,
     deliveries: Object.fromEntries(
       requests.map((r) => [r.id, d.deliveries[r.id]]),
@@ -48,10 +64,10 @@ export function assignments(d: District) {
   };
 }
 
-const uploads = new WeakMap<Store, Map<string, Promise<void>>>();
+const uploads = new WeakMap<Store, Map<string, Promise<Draft[]>>>();
 
 export function outbox(db: Store, owner: string) {
-  const active = uploads.get(db) ?? new Map<string, Promise<void>>();
+  const active = uploads.get(db) ?? new Map<string, Promise<Draft[]>>();
   uploads.set(db, active);
   db.runSync(
     "CREATE TABLE IF NOT EXISTS cache(owner TEXT PRIMARY KEY,data TEXT NOT NULL)",
@@ -70,7 +86,7 @@ export function outbox(db: Store, owner: string) {
   function save(d: District) {
     if (!Number.isSafeInteger(d.version) || d.version < 1)
       throw Error("Invalid assignment revision");
-    const current = assignments(d);
+    const current = { ...assignments(d), syncedAt: Date.now() };
     db.runSync(
       `INSERT INTO cache(owner,data) VALUES (?,?)
        ON CONFLICT(owner) DO UPDATE SET data=excluded.data
@@ -105,6 +121,14 @@ export function outbox(db: Store, owner: string) {
   function enqueue(draft: Draft) {
     if (!["receipt", "report"].includes(draft.action))
       throw Error("Online authorization required");
+    if (
+      draft.action === "receipt" &&
+      pending().some(
+        ({ draft: other }) =>
+          other.action === "receipt" && other.request_id === draft.request_id,
+      )
+    )
+      throw Error("Receipt already queued");
     db.runSync(
       "INSERT INTO queue VALUES (?,?,?,'pending')",
       owner,
@@ -128,11 +152,14 @@ export function outbox(db: Store, owner: string) {
     return attempt;
   }
   async function upload(send: (draft: Draft) => Promise<number>) {
+    const accepted: Draft[] = [];
     for (const { draft, status } of pending()) {
       if (status === "conflict") continue;
       const code = await send(draft);
-      if (code === 200) discard(draft.key);
-      else if (code === 409 || code === 422)
+      if (code === 200) {
+        discard(draft.key);
+        accepted.push(draft);
+      } else if (code === 409 || code === 422)
         db.runSync(
           "UPDATE queue SET status='conflict' WHERE owner=? AND id=?",
           owner,
@@ -140,6 +167,7 @@ export function outbox(db: Store, owner: string) {
         );
       else throw Error("Upload paused");
     }
+    return accepted;
   }
   return {
     pending,

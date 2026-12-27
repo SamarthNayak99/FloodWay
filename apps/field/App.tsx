@@ -1,20 +1,25 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   SafeAreaView,
   ScrollView,
   View,
   Text,
   TextInput,
-  Button,
-  StyleSheet,
-  ActivityIndicator,
+  Pressable,
+  StatusBar,
+  Platform,
+  Keyboard,
   Alert,
 } from "react-native";
 import { openDatabaseSync } from "expo-sqlite";
 import * as Crypto from "expo-crypto";
-import * as Location from "expo-location";
 import * as Picker from "expo-image-picker";
-import { outbox, locationAllowed, type District, type Entry } from "./queue";
+import { outbox, type Draft } from "./queue";
+import { exerciseTime, nextAction } from "./trip";
+import { Assignment, Receipt } from "./TripScreens";
+import { Report } from "./Report";
+import { Outbox } from "./Outbox";
+import { Action, s } from "./ui";
 
 const endpoint = process.env.EXPO_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 const db = openDatabaseSync("field.sqlite");
@@ -45,44 +50,57 @@ export default function App() {
       setError("Cannot unlock the local exercise.");
     }
   }
+
   return (
-    <SafeAreaView style={s.page}>
-      <ScrollView
-        contentContainerStyle={s.body}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text style={s.badge}>FLOODWAY / SIMULATED DATA</Text>
-        <Text style={s.title}>Field assignments</Text>
-        {session ? (
-          <Field {...session} logout={() => signIn(undefined)} />
-        ) : (
-          <>
-            <Text>
-              Use a driver token for this training exercise. Only fictional
-              reports and photos are permitted.
+    <SafeAreaView
+      style={[
+        s.page,
+        { paddingTop: Platform.OS === "android" ? StatusBar.currentHeight : 0 },
+      ]}
+    >
+      <StatusBar barStyle="dark-content" />
+      {session ? (
+        <Field {...session} logout={() => signIn(undefined)} />
+      ) : (
+        <ScrollView
+          contentContainerStyle={s.body}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Text style={s.badge}>FloodWay · Training exercise</Text>
+          <Text style={s.title} accessibilityRole="header">
+            Field assignments
+          </Text>
+          <Text style={s.copy}>
+            Sign in with your driver token to view your assigned truck. Use only
+            fictional reports and photos in this drill.
+          </Text>
+          <Text style={s.subhead}>Driver token</Text>
+          <TextInput
+            secureTextEntry
+            accessibilityLabel="Driver token"
+            placeholder="Driver token"
+            value={token}
+            onChangeText={setToken}
+            style={s.input}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          <Action
+            title="Open assignments"
+            disabled={!token.trim()}
+            onPress={login}
+          />
+          {!!error && (
+            <Text style={s.danger} accessibilityRole="alert">
+              {error}
             </Text>
-            <TextInput
-              secureTextEntry
-              accessibilityLabel="Driver token"
-              placeholder="Driver token"
-              value={token}
-              onChangeText={setToken}
-              style={s.input}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
-            <Button
-              title="Open assignments"
-              disabled={!token.trim()}
-              onPress={login}
-            />
-            <Text accessibilityRole="alert">{error}</Text>
-          </>
-        )}
-      </ScrollView>
+          )}
+        </ScrollView>
+      )}
     </SafeAreaView>
   );
 }
+type Screen = "Trips" | "Report" | "Outbox" | "Receipt";
 function Field({
   token,
   queue,
@@ -94,14 +112,36 @@ function Field({
 }) {
   const [data, setData] = useState(queue.cached);
   const [items, setItems] = useState(queue.pending);
-  const running = useRef(false);
   const [busy, setBusy] = useState(false);
   const [message, say] = useState("");
   const [online, connect] = useState(false);
-  const [edge, setEdge] = useState("");
-  const [reason, setReason] = useState("");
-  const [gps, setGps] = useState(false);
-  const [kits, setKits] = useState<Record<string, string>>({});
+
+  const [screen, setScreen] = useState<Screen>(
+    items.length ? "Outbox" : "Trips",
+  );
+  const [receiptId, selectReceipt] = useState("");
+  const [sending, setSending] = useState<string>();
+  const [accepted, setAccepted] = useState<Draft[]>([]);
+  const working = useRef(false);
+  function show(tab: Screen) {
+    Keyboard.dismiss();
+    setScreen(tab);
+  }
+  function enqueue(draft: Draft) {
+    if (working.current) return;
+    try {
+      queue.enqueue(draft);
+      setItems(queue.pending());
+      show("Outbox");
+      say(
+        draft.action === "receipt"
+          ? "Receipt queued. Sync to send."
+          : "Report queued. Sync to send.",
+      );
+    } catch {
+      say("Could not save this draft. Check your outbox and device storage.");
+    }
+  }
   async function send(path: string, body?: object, image?: Blob) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
@@ -140,8 +180,8 @@ function Field({
     connect(true);
   }
   async function task(run: () => Promise<void>) {
-    if (running.current) return;
-    running.current = true;
+    if (working.current) return;
+    working.current = true;
     setBusy(true);
     say("");
     try {
@@ -157,13 +197,14 @@ function Field({
           : "Connection unavailable. Review cached assignments and retry sync.",
       );
     } finally {
-      running.current = false;
-      setBusy(false);
       setItems(queue.pending());
+      setSending(undefined);
+      working.current = false;
+      setBusy(false);
     }
   }
   function reset() {
-    if (running.current) return;
+    if (working.current) return;
     Alert.alert(
       "Reset cached assignments?",
       "Only reset after the coordinator confirms a server restore. Offline assignments will be removed. All saved drafts stay on this device for review and will not upload automatically.",
@@ -176,7 +217,9 @@ function Field({
             task(async () => {
               queue.resetAfterRestore();
               setData(undefined);
-              setKits({});
+              selectReceipt("");
+              setAccepted([]);
+              show("Trips");
               connect(false);
               say(
                 "Cache reset. Sync to load assignments and review saved drafts.",
@@ -189,8 +232,18 @@ function Field({
   function sync() {
     return task(async () => {
       await refresh();
-      await queue.flush(async (draft) => (await send("actions", draft)).status);
-      await refresh();
+      const confirmed = await queue.flush(async (draft) => {
+        setSending(draft.key);
+        const response = await send("actions", draft);
+        // Save the accepted state before removing the durable retry key.
+        if (response.status === 200)
+          setData(queue.accept(await response.json()));
+        return response.status;
+      });
+      setSending(undefined);
+      setItems(queue.pending());
+      if (queue.pending().length || confirmed.length) await refresh();
+      if (confirmed.length) setAccepted(confirmed);
       say(
         queue.pending().length
           ? "Review conflicts before creating new drafts."
@@ -203,7 +256,7 @@ function Field({
   }, []);
   function move(id: string, next?: string) {
     return task(async () => {
-      if (!online || !data) return;
+      if (!online || !data || queue.pending().length) return;
       const response = await send("actions", {
         action: next ? "position" : "depart",
         request_id: id,
@@ -211,6 +264,11 @@ function Field({
         key: key(),
         version: data.version,
       });
+      if (response.status === 409) {
+        await refresh();
+        say("Action declined. Review the latest assignment.");
+        return;
+      }
       if (!response.ok)
         throw Error("Action not confirmed. Sync before moving.");
       setData(queue.accept(await response.json()));
@@ -244,231 +302,182 @@ function Field({
       throw Error("Upload rejected.");
     say("Private exercise photo sent.");
   }
-  function report() {
-    if (!data || !data.edges.some((e) => e.id === edge.trim()))
-      return say("Enter a listed segment identifier.");
-    queue.enqueue({
-      action: "report",
-      key: key(),
-      version: data.version,
-      reason: reason.trim(),
-      edge_id: edge.trim(),
-      warning: true,
-      captured_at: data.clock,
-      coordinate: gps ? { lon: 76.41, lat: 9.43 } : undefined,
-    });
-    setReason("");
-    setGps(false);
-    setItems(queue.pending());
-    say("Report queued. Sync to send.");
-  }
+  const selected = data?.requests.find((r) => r.id === receiptId);
+  const next = selected && data ? nextAction(data, selected, items) : undefined;
+  const tabs: Screen[] = ["Trips", "Report", "Outbox"];
+  const editing = !!data && (screen === "Report" || screen === "Receipt");
   return (
     <>
-      <View style={s.row}>
-        <Button onPress={sync} disabled={busy} title="Sync now" />
-        <Button
+      <View style={[s.top, s.row]}>
+        <Text style={s.brand}>FloodWay</Text>
+        <Text style={[s.badge, { alignSelf: "center" }]}>Exercise</Text>
+        <Action
+          variant="header"
           title="Sign out"
           disabled={busy}
           onPress={() => {
-            if (!running.current) {
-              running.current = true;
+            if (!working.current) {
+              working.current = true;
               logout();
             }
           }}
         />
       </View>
-      {data && (
-        <Button
-          title="Reset assignment cache"
-          disabled={busy}
-          onPress={reset}
-        />
-      )}
-      {busy && <ActivityIndicator />}
-      <Text accessibilityLiveRegion="polite">{message}</Text>
-      {data && (
-        <>
-          <Text style={s.badge}>
-            {online ? "Last sync" : "Cached only"} · v{data.version} ·{" "}
-            {data.clock}
+      <View style={s.syncRow}>
+        <View style={s.grow}>
+          <Text style={[s.meta, online ? s.linkText : s.amber]}>
+            {busy ? "Updating…" : online ? "Last sync" : "Cached only"}
+            {data ? " · v" + data.version : ""}
           </Text>
-          {data.requests.length === 0 && <Text>No assigned trips.</Text>}
-          {data.requests.map((r) => {
-            const trip = data.deliveries[r.id];
-            const next = data.edges.find(
-              (e) => e.id === trip.remaining[0],
-            )?.target;
-            const count = Number(kits[r.id] ?? r.kits);
+          {data && (
+            <Text style={s.meta}>Drill · {exerciseTime(data.clock)}</Text>
+          )}
+        </View>
+        {!editing && (
+          <Action
+            title="Sync now"
+            variant="secondary"
+            disabled={busy}
+            onPress={sync}
+          />
+        )}
+      </View>
+      {data && (
+        <View style={s.tabBar}>
+          {tabs.map((tab) => {
+            const active =
+              tab === screen || (tab === "Trips" && screen === "Receipt");
+            const label = tab === "Outbox" ? "Outbox · " + items.length : tab;
             return (
-              <View style={s.card} key={r.id}>
-                <Text style={s.heading}>
-                  {r.destination} · {r.kits} kits
-                </Text>
-                <Text>
-                  {r.id} · {trip.truck_id} · {trip.state}
-                </Text>
-                <Text>
-                  Position: {trip.location} · {trip.remaining.join(" → ")}
-                </Text>
-                {trip.state === "held" && (
-                  <Text>Hold for coordinator review.</Text>
-                )}
-                {trip.state === "approved" && (
-                  <Button
-                    title="Confirm departure online"
-                    disabled={busy || !online || items.length > 0}
-                    onPress={() => move(r.id)}
-                  />
-                )}
-                {trip.state === "dispatched" && next && (
-                  <Button
-                    title={"Confirm position at " + next}
-                    disabled={busy || !online || items.length > 0}
-                    onPress={() => move(r.id, next)}
-                  />
-                )}
-                {trip.state === "dispatched" &&
-                  trip.location === r.destination &&
-                  !next && (
-                    <>
-                      <TextInput
-                        style={s.input}
-                        accessibilityLabel="Kits received"
-                        keyboardType="number-pad"
-                        value={kits[r.id] ?? String(r.kits)}
-                        onChangeText={(v) => setKits({ ...kits, [r.id]: v })}
-                      />
-                      <Button
-                        title="Queue receipt"
-                        disabled={
-                          busy ||
-                          !Number.isInteger(count) ||
-                          count < 1 ||
-                          count > r.kits ||
-                          items.some(
-                            (i) =>
-                              i.draft.action === "receipt" &&
-                              i.draft.request_id === r.id,
-                          )
-                        }
-                        onPress={() => {
-                          queue.enqueue({
-                            action: "receipt",
-                            key: key(),
-                            version: data.version,
-                            request_id: r.id,
-                            kits: count,
-                          });
-                          setItems(queue.pending());
-                          say("Receipt queued. Sync to send.");
-                        }}
-                      />
-                    </>
-                  )}
-                <Button
-                  title="Upload fictional JPEG privately"
-                  disabled={!online || busy}
-                  onPress={() => task(() => photo(r.id))}
-                />
-              </View>
+              <Pressable
+                key={tab}
+                accessibilityRole="tab"
+                accessibilityLabel={label}
+                accessibilityState={{ selected: active, disabled: busy }}
+                disabled={busy}
+                onPress={() => show(tab)}
+                style={[s.tab, active && s.current]}
+              >
+                <Text style={[s.tabText, active && s.linkText]}>{label}</Text>
+              </Pressable>
             );
           })}
-          <View style={s.card}>
-            <Text style={s.heading}>Road warning</Text>
-            <Text>
-              Manual segments: {data.edges.map((e) => e.id).join(", ")}
-            </Text>
-            <TextInput
-              style={s.input}
-              accessibilityLabel="Segment"
-              autoCapitalize="none"
-              placeholder="Segment"
-              value={edge}
-              onChangeText={setEdge}
-            />
-            <TextInput
-              style={s.input}
-              accessibilityLabel="Incident"
-              placeholder="Fictional incident"
-              maxLength={160}
-              value={reason}
-              onChangeText={setReason}
-            />
-            <Text>
-              Optional GPS consent drill. Only the simulated East ramp
-              coordinates are shared.
-            </Text>
-            <Button
-              title={gps ? "Remove exercise location" : "Check GPS consent"}
-              disabled={busy}
-              onPress={async () => {
-                if (gps) {
-                  setGps(false);
-                  return;
-                }
-                const ok = await locationAllowed(
-                  Location.requestForegroundPermissionsAsync,
-                );
-                setGps(ok);
-                say(
-                  ok
-                    ? "Exercise location selected."
-                    : "GPS unavailable. Use the manual segment.",
-                );
-              }}
-            />
-            <Button
-              title="Queue warning"
-              disabled={busy || !reason.trim() || !edge.trim()}
-              onPress={report}
-            />
-          </View>
-          <Text style={s.heading}>Outbox · {items.length}</Text>
-          {items.map(({ draft, status }: Entry) => (
-            <View style={s.card} key={draft.key}>
-              <Text>
-                {status} · {draft.action} · v{draft.version}
-              </Text>
-              <Text>
-                {draft.action === "receipt"
-                  ? draft.request_id + " · " + draft.kits + " kits"
-                  : draft.edge_id + " · " + draft.reason}
-              </Text>
-              {status === "conflict" && (
-                <>
-                  <Text>
-                    Compare the latest assignment. Discard this draft and
-                    re-enter only if still valid.
-                  </Text>
-                  <Button
-                    disabled={busy || !online}
-                    title="Discard draft after review"
-                    onPress={() => {
-                      queue.discard(draft.key);
-                      setItems(queue.pending());
-                    }}
-                  />
-                </>
-              )}
-            </View>
-          ))}
-        </>
+        </View>
       )}
+      <ScrollView
+        key={screen}
+        contentContainerStyle={s.body}
+        keyboardShouldPersistTaps="handled"
+      >
+        {!!message && (
+          <Text
+            accessibilityLiveRegion="polite"
+            style={[s.meta, online ? s.linkText : s.amber]}
+          >
+            {message}
+          </Text>
+        )}
+        {!data && !busy && (
+          <Text style={s.copy}>
+            Connect to load an authorized assignment or sign out and check your
+            token.
+          </Text>
+        )}
+        {data && (
+          <>
+            {screen === "Trips" && (
+              <>
+                {!data.requests.length && (
+                  <Text style={s.copy}>No assigned trips.</Text>
+                )}
+                {data.requests.map((order) => (
+                  <Assignment
+                    key={order.id}
+                    data={data}
+                    order={order}
+                    drafts={items}
+                    online={online}
+                    busy={busy}
+                    move={move}
+                    photo={(id) => task(() => photo(id))}
+                    onReceipt={(id) => {
+                      selectReceipt(id);
+                      show("Receipt");
+                    }}
+                    openOutbox={() => show("Outbox")}
+                  />
+                ))}
+              </>
+            )}
+            {screen === "Receipt" && selected && next?.action === "receipt" && (
+              <Receipt
+                data={data}
+                order={selected}
+                limit={next.limit}
+                followUp={next.followUp}
+                busy={busy}
+                back={() => show("Trips")}
+                submit={(kits) =>
+                  enqueue({
+                    action: "receipt",
+                    request_id: selected.id,
+                    kits,
+                    key: key(),
+                    version: data.version,
+                  })
+                }
+              />
+            )}
+            {screen === "Report" && (
+              <Report
+                data={data}
+                busy={busy}
+                submit={(edge_id, reason, gps) =>
+                  enqueue({
+                    action: "report",
+                    edge_id,
+                    reason,
+                    warning: true,
+                    captured_at: data.clock,
+                    version: data.version,
+                    key: key(),
+                    coordinate: gps ? { lon: 76.41, lat: 9.43 } : undefined,
+                  })
+                }
+              />
+            )}
+            {screen === "Outbox" && (
+              <Outbox
+                data={data}
+                items={items}
+                busy={busy}
+                accepted={accepted}
+                online={online}
+                sending={sending}
+                discard={(id) => {
+                  queue.discard(id);
+                  setItems(queue.pending());
+                  say("Rejected draft discarded.");
+                }}
+              />
+            )}
+            {!editing && (
+              <Action
+                title="Reset assignment cache"
+                variant="secondary"
+                disabled={busy}
+                onPress={reset}
+              />
+            )}
+            {data.syncedAt && (
+              <Text style={s.meta}>
+                Last server update · {new Date(data.syncedAt).toLocaleString()}{" "}
+                (device time)
+              </Text>
+            )}
+          </>
+        )}
+      </ScrollView>
     </>
   );
 }
-const s = StyleSheet.create({
-  page: { flex: 1, backgroundColor: "#eff6f6" },
-  body: { padding: 22, paddingTop: 50, gap: 14 },
-  title: { fontSize: 29, fontWeight: "700", color: "#133745" },
-  heading: { fontSize: 18, fontWeight: "600", color: "#133745" },
-  row: { flexDirection: "row", justifyContent: "space-between" },
-  card: { backgroundColor: "white", borderRadius: 14, padding: 16, gap: 12 },
-  input: {
-    borderWidth: 1,
-    borderColor: "#8da8a8",
-    padding: 12,
-    borderRadius: 8,
-  },
-  badge: { color: "#0b655f", fontWeight: "700" },
-});

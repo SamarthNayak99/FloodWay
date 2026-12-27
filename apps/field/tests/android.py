@@ -35,6 +35,7 @@ def adb(*args):
 
 def find(label, timeout=40, *, editable=False, focused=False):
     deadline = monotonic() + timeout
+    swipes = 0
     while monotonic() < deadline:
         path = "/sdcard/window_dump.xml"
         result = adb("shell", "uiautomator", "dump", path)
@@ -62,7 +63,31 @@ def find(label, timeout=40, *, editable=False, focused=False):
                 )
                 if label.casefold() in text.casefold():
                     x, y, right, bottom = map(int, re.findall(r"\d+", attrs["bounds"]))
-                    return (x + right) // 2, (y + bottom) // 2
+                    if right > x and bottom > y:
+                        return (x + right) // 2, (y + bottom) // 2
+            # Operate inside the scrollable region, below the persistent header.
+            # A second pass scans upward for controls preceding the current view.
+            if not focused and swipes < 10:
+                region = next(
+                    (
+                        node
+                        for node in tree.iter("node")
+                        if node.get("scrollable") == "true"
+                        and node.get("package") == PACKAGE
+                    ),
+                    None,
+                )
+                if region is not None:
+                    x, y, right, bottom = map(
+                        int, re.findall(r"\d+", region.get("bounds", ""))
+                    )
+                    center = (x + right) // 2
+                    inset = (bottom - y) // 4
+                    a, b = bottom - inset, y + inset
+                    if swipes >= 5:
+                        a, b = b, a
+                    adb("shell", "input", "swipe", center, a, center, b, 400)
+                    swipes += 1
         sleep(0.6)
     raise TimeoutError(f"Missing Android control: {label}")
 
@@ -101,8 +126,6 @@ def exercise():
     for action, role, extra in [
         ("plan", "coordinator", {"truck_id": "truck-1"}),
         ("approve", "coordinator", {}),
-        ("depart", "driver", {}),
-        ("position", "driver", {"location": "shelter-1"}),
     ]:
         office(
             "actions",
@@ -118,19 +141,38 @@ def exercise():
     adb("reverse", "tcp:8000", "tcp:8000")
     login()
     find("Assignments up to date")
-    print("Native authenticated fetch verified")
+    find("Confirm departure online")
+    print("Native authenticated fetch verified on tall display")
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "wm", "size", "1080x2400")
+    adb("shell", "wm", "density", "480")
+    login()
+    find("Assignments up to date")
+    tap("Confirm departure online")
+    for checkpoint in ("Canal fork", "East ramp", "East hall"):
+        tap("Confirm position at " + checkpoint)
+    find("Record receipt")
+    assert office()["deliveries"]["request-1"]["location"] == "shelter-1"
+    print("Driver checkpoints confirmed at 360 x 800 dp")
+    tap("Report")
+    fill("Segment", "service")
+    find("service road")
+    fill("Incident", "Exercise")
     tap("Check GPS consent")
     tap("permission_deny_button")
     find("GPS unavailable")
-    fill("Segment", "service")
-    fill("Incident", "Exercise")
     tap("Queue warning")
     find("Report queued")
     tap("Sync now")
     find("Assignments up to date")
     assert len([e for e in office("audit") if e["reason"] == "report"]) == 1
     print("Android GPS denial and manual incident verified")
+    find("Report acknowledged")
+    tap("Trips")
     adb("reverse", "--remove", "tcp:8000")
+    tap("Sync now")
+    find("Connection unavailable")
+    tap("Record receipt")
     tap("Queue receipt")
     find("Receipt queued")
     tap("Sync now")
@@ -149,6 +191,7 @@ def exercise():
     tap("Sync now")
     find("Assignments up to date")
     find("Outbox · 0")
+    find("Receipt acknowledged")
     tap("Sync now")
     find("Assignments up to date")
     snapshot = office()

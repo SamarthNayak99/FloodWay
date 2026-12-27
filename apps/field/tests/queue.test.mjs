@@ -214,3 +214,71 @@ test("server rollback needs explicit reset and old drafts require review", async
   assert.equal(other.pending()[0].status, "pending");
   close();
 });
+
+test("same-version drafts keep rejected receipt unchanged until manual review", async () => {
+  const { driver, close } = open(":memory:");
+  const warning = {
+    action: "report",
+    key: "warn",
+    edge_id: "service",
+    version: 9,
+    reason: "Test flood",
+    warning: true,
+    captured_at: "2018-08-21T09:00:00Z",
+  };
+  const receipt = {
+    action: "receipt",
+    key: "original",
+    request_id: "r",
+    version: 9,
+    kits: 80,
+  };
+  driver.enqueue(warning);
+  driver.enqueue(receipt);
+  assert.throws(
+    () => driver.enqueue({ ...receipt, key: "duplicate" }),
+    /already queued/,
+  );
+  const accepted = await driver.flush(async (draft) =>
+    draft.action === "report" ? 200 : 409,
+  );
+  assert.deepEqual(accepted, [warning]);
+  assert.deepEqual(driver.pending(), [{ draft: receipt, status: "conflict" }]);
+  assert.throws(
+    () => driver.enqueue({ ...receipt, key: "duplicate", version: 10 }),
+    /already queued/,
+  );
+  driver.discard(receipt.key);
+  const reviewed = { ...receipt, key: "reviewed", version: 10 };
+  driver.enqueue(reviewed);
+  assert.deepEqual(await driver.flush(async () => 200), [reviewed]);
+  close();
+});
+test("driver cache stores names and directed roads without precise location data", () => {
+  const { driver, other, close } = open(":memory:");
+  driver.save({
+    version: 1,
+    simulated: true,
+    vehicles: [{ id: "truck-1" }],
+    requests: [],
+    deliveries: {},
+    locations: [{ name: "East hall", id: "shelter-1", lat: 9.43, lon: 76.45 }],
+    edges: [
+      {
+        id: "short",
+        source: "beyond",
+        target: "shelter-1",
+        path: [[76.45, 9.43]],
+      },
+    ],
+    evidence: [{ reason: "Should not be cached" }],
+  });
+  const stored = driver.cached();
+  assert.deepEqual(stored.locations, [{ name: "East hall", id: "shelter-1" }]);
+  assert.deepEqual(stored.edges, [
+    { id: "short", source: "beyond", target: "shelter-1" },
+  ]);
+  assert.equal(stored.evidence, undefined);
+  assert.equal(other.cached(), undefined);
+  close();
+});
