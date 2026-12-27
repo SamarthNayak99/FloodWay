@@ -18,6 +18,33 @@ export type History = {
   history: AccessRevision[];
 };
 
+function exportHistory(result: History) {
+  const rows = result.history.map((row) =>
+    [
+      row.version,
+      new Date(row.clock).toISOString(),
+      row.from_depot,
+      row.to_depot,
+      row.from_hospital,
+      row.to_hospital,
+      row.received,
+      row.water_kits,
+      row.layer_available,
+    ].join(","),
+  );
+  const header =
+    "revision,exercise_time_utc,from_depot,to_depot,from_hospital,to_hospital,completed_deliveries,kits_in_stock,radar_available";
+  const csv = [header, ...rows].join("\r\n");
+  const url = URL.createObjectURL(
+    new Blob([csv], { type: "text/csv;charset=utf-8" }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "floodway-simulation-through-" + result.version + ".csv";
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export default function AccessHistory({
   token,
   version,
@@ -62,6 +89,9 @@ export default function AccessHistory({
             Showing {result.history.length} simulated revisions through revision{" "}
             {version}. Directional access counts are in people.
           </p>
+          <button onClick={() => exportHistory(result)}>
+            Download history CSV
+          </button>
           <div
             className="history-scroll"
             role="region"
