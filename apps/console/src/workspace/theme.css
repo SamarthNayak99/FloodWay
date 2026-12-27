@@ -1210,6 +1210,10 @@ summary {
   --pale: #eaf4ff;
 }
 .mesh.night {
+  background-size:
+    36px 36px,
+    36px 36px,
+    100% 100%;
   background-color: #12263a;
   background-image:
     linear-gradient(90deg, #75b5d30c 1px, transparent 1px),
