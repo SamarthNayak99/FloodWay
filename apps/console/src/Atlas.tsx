@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Map as LibreMap,
+  LngLatBounds,
   Marker,
   NavigationControl,
   ScaleControl,
@@ -467,6 +468,18 @@ export default function Atlas({
                 setPicking={setPicking}
                 picked={picked}
                 onRoute={updatePlanned}
+                focus={(points) => {
+                  const extent = new LngLatBounds();
+                  points.forEach((point) => extent.extend(point));
+                  showRoute(true);
+                  map.current?.fitBounds(extent, {
+                    padding: 40,
+                    maxZoom: 17,
+                    duration: 350,
+                  });
+                  if (window.matchMedia("(max-width: 780px)").matches)
+                    host.current?.scrollIntoView({ block: "center" });
+                }}
               />
             )}
           </div>

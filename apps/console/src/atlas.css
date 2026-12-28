@@ -626,3 +626,27 @@
   font-size: 0.76rem;
   border-radius: 7px;
 }
+
+.atlas-options {
+  margin: 10px 0;
+  font-size: 0.8rem;
+}
+.atlas-options summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.atlas-options label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin-top: 10px;
+}
+.atlas-options :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+}
+.atlas-route-results progress {
+  width: 100%;
+  accent-color: var(--atlas-accent);
+}

@@ -352,13 +352,14 @@ test("switches atlas regions and rejects routes from a different data version", 
           ...regions[index],
           bounds: bounds[index],
           dataset_version: "dataset-" + index,
+          water: index === 0 ? {} : undefined,
           routing: true,
           optical: { date: "2025-03-06" },
           route: { from, to, length_m: 8700 },
         },
       });
     }
-    if (parts[3] === "optical.png")
+    if (["optical.png", "water.png"].includes(parts[3]))
       return route.fulfill({ contentType: "image/png", body: image });
     return route.fulfill({ json: { type: "FeatureCollection", features: [] } });
   });
@@ -371,6 +372,12 @@ test("switches atlas regions and rejects routes from a different data version", 
       "Bearer local-fixture",
     );
     expect(Number(params.get("start_lon"))).toBeGreaterThan(bounds[index][0]);
+    expect(params.get("v")).toBe("dataset-" + index);
+    if (index === 0) {
+      expect(params.get("max_snap_m")).toBe("75");
+      expect(params.get("max_distance_m")).toBe("12000");
+      expect(params.get("include_evidence")).toBe("true");
+    }
     return route.fulfill({
       json: {
         region,
@@ -381,11 +388,31 @@ test("switches atlas regions and rejects routes from a different data version", 
         shortest: {
           coordinates: anchor(bounds[index]),
           distance_m: 8700,
-          flood_m: 0,
+          flood_m: index === 0 ? 120 : 0,
           prior_m: 0,
-          unknown_m: 8700,
+          unknown_m: index === 0 ? 4350 : 8700,
+          segments:
+            index === 0
+              ? [
+                  {
+                    distance_m: 8700,
+                    flood_m: 120,
+                    prior_m: 0,
+                    unknown_m: 4350,
+                  },
+                ]
+              : undefined,
         },
-        screened: null,
+        screened:
+          index === 0
+            ? {
+                coordinates: anchor(bounds[index]),
+                distance_m: 9700,
+                flood_m: 0,
+                prior_m: 0,
+                unknown_m: 0,
+              }
+            : null,
       },
     });
   });
@@ -393,11 +420,25 @@ test("switches atlas regions and rejects routes from a different data version", 
   await open(page);
   await page.getByRole("button", { name: "Retry map" }).click();
   await expect(page.getByRole("heading", { name: "Kuttanad" })).toBeVisible();
+  await page.getByText("Route settings").click();
+  await page.getByLabel(/Maximum snap/).fill("75");
+  await page.getByLabel(/Maximum route/).fill("12");
   await page.getByRole("button", { name: "Calculate routes" }).click();
   await expect(
     page.getByRole("button", { name: "Shortest · 8.70 km" }),
   ).toBeVisible();
 
+  await expect(page.getByText(/detour adds 1.00 km/)).toBeVisible();
+  await expect(page.getByRole("progressbar")).toHaveAttribute("value", "50");
+  await page.getByText("Highest water exposure").click();
+  await page.getByRole("button", { name: /Segment 1/ }).click();
+  await page.getByRole("button", { name: "Fit route" }).click();
+  const track = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download GPX" }).click();
+  const xml = await readFile(await (await track).path(), "utf8");
+  expect(xml).toContain("Unverified shortest track");
+  expect(xml.match(/<trkpt /g)).toHaveLength(2);
+  expect(xml).not.toContain("local-fixture");
   const start = page.getByLabel("Start", { exact: true });
   const end = page.getByLabel("Destination", { exact: true });
   const initial = await start.inputValue();
@@ -406,6 +447,8 @@ test("switches atlas regions and rejects routes from a different data version", 
   await expect(start).toHaveValue(destination);
   await expect(end).toHaveValue(initial);
   await expect(page.getByRole("button", { name: /Shortest/ })).toHaveCount(0);
+  await page.getByLabel("Recent endpoints").selectOption("0");
+  await expect(start).toHaveValue(initial);
   await start.fill("0, 0");
   await page.getByRole("button", { name: "Calculate routes" }).click();
   await expect(page.getByText(/inside the selected study area/)).toBeVisible();

@@ -1,13 +1,27 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
 export type Coordinate = [number, number];
-export type Route = {
-  coordinates: Coordinate[];
+type Exposure = {
   distance_m: number;
   flood_m: number;
   prior_m: number;
   unknown_m: number;
 };
+export type Route = Exposure & {
+  coordinates: Coordinate[];
+  segments?: Exposure[];
+};
+type Trip = { start: string; end: string; distance: number };
+
+function download(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 type RouteResult = {
   region?: string;
   dataset_version?: string;
@@ -49,6 +63,7 @@ export default function AtlasRouter({
   picking,
   setPicking,
   picked,
+  focus,
   onRoute,
 }: {
   bounds: [number, number, number, number];
@@ -61,10 +76,14 @@ export default function AtlasRouter({
   picking: Endpoint | null;
   setPicking: (endpoint: Endpoint | null) => void;
   picked?: { endpoint: Endpoint; point: Coordinate };
+  focus: (points: Coordinate[]) => void;
   onRoute: (route: Route | null) => void;
 }) {
+  const [snap, setSnap] = useState("");
+  const [limit, setLimit] = useState("");
   const [start, setStart] = useState(from ? formatPoint(from) : "");
   const [end, setEnd] = useState(to ? formatPoint(to) : "");
+  const [recent, setRecent] = useState<Trip[]>([]);
   const [result, setResult] = useState<RouteResult>();
   const [choice, setChoice] = useState<"shortest" | "screened">("shortest");
   const [error, setError] = useState("");
@@ -128,11 +147,19 @@ export default function AtlasRouter({
         end_lat: String(endLat),
       });
       if (region) query.set("region", region);
+      if (datasetVersion && region) query.set("v", datasetVersion);
+      if (radar) query.set("include_evidence", "true");
+      if (snap) query.set("max_snap_m", snap);
+      if (limit) query.set("max_distance_m", String(Number(limit) * 1000));
       const response = await fetch("/atlas-route?" + query, {
         signal: controller.signal,
         headers: { Authorization: "Bearer " + token },
         cache: "no-store",
       });
+      if (response.status === 409)
+        throw new Error(
+          "Map data changed. Reload this study area before routing.",
+        );
       if (!response.ok) {
         const { message } = await response.json().catch(() => ({}));
         throw new Error(
@@ -150,6 +177,12 @@ export default function AtlasRouter({
         throw new Error(
           "Map data changed. Reload this study area before routing.",
         );
+      setRecent((previous) =>
+        [
+          { start, end, distance: data.shortest.distance_m },
+          ...previous.filter((t) => t.start !== start || t.end !== end),
+        ].slice(0, 5),
+      );
       setResult(data);
       setChoice("shortest");
       onRoute(data.shortest);
@@ -185,17 +218,49 @@ export default function AtlasRouter({
           "© OpenStreetMap contributors. See https://www.openstreetmap.org/copyright",
       },
     };
-    const url = URL.createObjectURL(
+    download(
       new Blob([JSON.stringify(documentRoute, null, 2)], {
         type: "application/geo+json",
       }),
+      "floodway-" + (result.region ?? "kuttanad") + "-route.geojson",
     );
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `floodway-${result.region ?? "kuttanad"}-route.geojson`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+
+  function exportTrack() {
+    if (!route) return;
+    const points = route.coordinates
+      .map(
+        ([lon, lat]) =>
+          '<trkpt lat="' + Number(lat) + '" lon="' + Number(lon) + '"/>',
+      )
+      .join("");
+    const xml =
+      '<?xml version="1.0" encoding="UTF-8"?><gpx version="1.1" creator="FloodWay" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>FloodWay · Unverified ' +
+      choice +
+      " track</name><desc>Historical planning only. Road passage unverified. OpenStreetMap contributors.</desc><trkseg>" +
+      points +
+      "</trkseg></trk></gpx>";
+    download(
+      new Blob([xml], { type: "application/gpx+xml" }),
+      "floodway-" + (region ?? "kuttanad") + "-" + choice + ".gpx",
+    );
+  }
+
+  const hotspots = route?.segments
+    ?.map((segment, index) => ({
+      index,
+      water: segment.flood_m + segment.prior_m,
+    }))
+    .filter((item) => item.water > 0)
+    .sort((a, b) => b.water - a.water)
+    .slice(0, 5);
+  const coverage =
+    route && route.distance_m > 0
+      ? Math.max(
+          0,
+          Math.min(100, 100 * (1 - route.unknown_m / route.distance_m)),
+        )
+      : 0;
 
   return (
     <div className="atlas-panel-group atlas-routing">
@@ -227,6 +292,59 @@ export default function AtlasRouter({
             />
           </div>
         ))}
+        <details className="atlas-options">
+          <summary>Route settings</summary>
+          <label>
+            Maximum snap distance (m)
+            <input
+              type="number"
+              min="1"
+              max="250"
+              placeholder="250"
+              value={snap}
+              onChange={(e) => {
+                setSnap(e.target.value);
+                change("start", start);
+              }}
+            />
+          </label>
+          <label>
+            Maximum route length (km)
+            <input
+              type="number"
+              min="0.001"
+              step="0.001"
+              placeholder="No limit"
+              value={limit}
+              onChange={(e) => {
+                setLimit(e.target.value);
+                change("start", start);
+              }}
+            />
+          </label>
+          {recent.length > 0 && (
+            <label>
+              Recent endpoints
+              <select
+                value=""
+                onChange={(e) => {
+                  if (!e.target.value) return;
+                  const trip = recent[Number(e.target.value)];
+                  setPicking(null);
+                  change("start", trip.start);
+                  setEnd(trip.end);
+                }}
+              >
+                <option value="">Restore points…</option>
+                {recent.map((trip, index) => (
+                  <option key={index} value={index}>
+                    {length(trip.distance)} · {trip.start} → {trip.end}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </details>
         {picking && (
           <p role="status">
             Click the map to set the{" "}
@@ -270,6 +388,59 @@ export default function AtlasRouter({
                 </button>
               )}
           </div>
+          <button
+            type="button"
+            className="atlas-export"
+            onClick={() => focus(route.coordinates)}
+          >
+            Fit route
+          </button>
+          {result.screened &&
+            result.screened.distance_m > result.shortest.distance_m && (
+              <p>
+                Radar-screened detour adds{" "}
+                {length(
+                  result.screened.distance_m - result.shortest.distance_m,
+                )}
+                .
+              </p>
+            )}
+          {radar && (
+            <>
+              <p>
+                Radar coverage ·{" "}
+                {route.unknown_m > 0 && coverage >= 99.95
+                  ? "<100%"
+                  : coverage.toFixed(1) + "%"}
+              </p>
+              <progress
+                aria-label="Radar coverage"
+                max="100"
+                value={coverage}
+              />
+              {!!hotspots?.length && (
+                <details className="atlas-options">
+                  <summary>Highest water exposure</summary>
+                  <p>
+                    Zoom to a road segment. Water lengths are totals across each
+                    segment.
+                  </p>
+                  {hotspots.map(({ index, water }) => (
+                    <button
+                      key={index}
+                      type="button"
+                      className="atlas-export"
+                      onClick={() =>
+                        focus(route.coordinates.slice(index, index + 2))
+                      }
+                    >
+                      Segment {index + 1} · {length(water)}
+                    </button>
+                  ))}
+                </details>
+              )}
+            </>
+          )}
           <dl>
             <div>
               <dt>Potential new water</dt>
@@ -292,7 +463,8 @@ export default function AtlasRouter({
           {radar && !result.screened && (
             <p>
               No path avoiding sampled water and unknown coverage was found
-              between those road nodes.
+              between those road nodes
+              {limit ? " within the selected distance limit" : ""}.
             </p>
           )}
           <p>
@@ -307,6 +479,9 @@ export default function AtlasRouter({
             onClick={downloadRoute}
           >
             Download GeoJSON
+          </button>
+          <button type="button" className="atlas-export" onClick={exportTrack}>
+            Download GPX
           </button>
         </div>
       )}
