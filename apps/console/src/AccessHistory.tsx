@@ -55,6 +55,7 @@ export default function AccessHistory({
   onHistory: (history: History | undefined) => void;
 }) {
   const [result, setResult] = useState<History>();
+  const [attempt, retry] = useState(0);
   const [error, setError] = useState(false);
 
   useEffect(() => {
@@ -74,13 +75,27 @@ export default function AccessHistory({
     return () => {
       current = false;
     };
-  }, [token, version, onHistory]);
+  }, [token, version, onHistory, attempt]);
+
+  const first = result?.history[0];
+  const last = result?.history.at(-1);
+  const delta = (value: number) => (value > 0 ? "+" + value : String(value));
 
   return (
     <section>
       <h2>Accessibility history</h2>
       {error ? (
-        <p role="alert">Accessibility history unavailable.</p>
+        <div role="alert">
+          Accessibility history unavailable.{" "}
+          <button
+            onClick={() => {
+              setError(false);
+              retry((n) => n + 1);
+            }}
+          >
+            Retry history
+          </button>
+        </div>
       ) : !result ? (
         <p role="status">Loading accessibility history…</p>
       ) : (
@@ -89,6 +104,31 @@ export default function AccessHistory({
             Showing {result.history.length} simulated revisions through revision{" "}
             {version}. Directional access counts are in people.
           </p>
+          {first && last && first.version !== last.version && (
+            <div className="history-change">
+              <strong>
+                Change from revision {first.version} to {last.version}
+              </strong>
+              <dl>
+                <div>
+                  <dt>People reachable from depot</dt>
+                  <dd>{delta(last.from_depot - first.from_depot)}</dd>
+                </div>
+                <div>
+                  <dt>People reaching hospital</dt>
+                  <dd>{delta(last.to_hospital - first.to_hospital)}</dd>
+                </div>
+                <div>
+                  <dt>Completed deliveries</dt>
+                  <dd>{delta(last.received - first.received)}</dd>
+                </div>
+                <div>
+                  <dt>Water kits in stock</dt>
+                  <dd>{delta(last.water_kits - first.water_kits)}</dd>
+                </div>
+              </dl>
+            </div>
+          )}
           <button onClick={() => exportHistory(result)}>
             Download history CSV
           </button>

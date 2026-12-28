@@ -347,3 +347,73 @@ select {
 nav[aria-label="Console views"] {
   flex-wrap: wrap;
 }
+
+.queue-filters,
+.road-focus {
+  padding: 0 20px 16px;
+  font-size: 0.88rem;
+}
+.queue-filters label {
+  display: block;
+  margin-bottom: 12px;
+}
+.queue-filters p,
+.dispatch-check p {
+  margin: 0;
+}
+.queue-filters button,
+.dispatch-check strong {
+  display: block;
+  margin-top: 6px;
+}
+.dispatch-check {
+  padding: 12px 14px;
+  background: #f0f5f8;
+  margin-top: 14px;
+  border-radius: 8px;
+  font-size: 0.9rem;
+}
+.dispatch-check strong {
+  color: #8b4315;
+}
+.desk .cancel-request {
+  color: #922743;
+  background: #fff4f5;
+}
+.itinerary {
+  margin: 8px 0;
+  padding: 10px 14px;
+  font-size: 0.9rem;
+}
+.itinerary summary {
+  font-weight: 450;
+}
+section.info {
+  padding-top: 20px;
+  overflow-wrap: anywhere;
+}
+section.info h2 {
+  padding-inline: 0;
+}
+section.info section {
+  padding: 0 16px 16px;
+}
+section.info button {
+  padding: 10px 14px;
+}
+.history-change dl {
+  background: #f8fafc;
+  margin-top: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+}
+.history-change dl div {
+  border: none;
+}
+.history-scroll {
+  max-height: 26rem;
+}
+.history-scroll thead {
+  position: sticky;
+  top: 0;
+  background: #f0f5f8;
+}

@@ -19,6 +19,8 @@ export default function Desk({
   update: (d: District) => void;
 }) {
   const [rid, choose] = useState(d.requests[0]?.id ?? "");
+  const [search, setSearch] = useState("");
+  const [state, setState] = useState("");
   const [truck, pick] = useState(d.vehicles[0]?.id ?? "");
   const [role, setRole] = useState("");
   const [busy, setBusy] = useState(false);
@@ -47,6 +49,28 @@ export default function Desk({
   const coordinator = role === "coordinator";
   const location = (id: string) =>
     d.locations.find((p) => p.id === id)?.name ?? id;
+
+  const matches = d.requests
+    .filter(
+      (item) =>
+        (!state || d.deliveries[item.id].state === state) &&
+        (item.id + " " + location(item.destination))
+          .toLowerCase()
+          .includes(search.trim().toLowerCase()),
+    )
+    .sort((a, b) => a.priority - b.priority);
+  const reserved = Object.values(d.reservations).reduce(
+    (total, item) => total + item.kits,
+    0,
+  );
+  const stock = d.inventory.water_kits;
+  const free = stock === undefined ? undefined : stock - reserved;
+  const vehicleBusy = Object.entries(d.reservations).some(
+    ([id, item]) => id !== rid && item.truck_id === vehicle?.id,
+  );
+  const deliveryLoaded =
+    delivery && "loaded" in delivery && delivery.loaded === true;
+  const edges = new Map(d.edges.map((edge) => [edge.id, edge]));
 
   useEffect(() => {
     let live = true;
@@ -90,7 +114,11 @@ export default function Desk({
           : undefined,
       );
       update(fresh);
-      if (command?.action === "request") choose(command.request_id);
+      if (command?.action === "request") {
+        setSearch("");
+        setState("");
+        choose(command.request_id);
+      }
       reload((count) => count + 1);
     } catch (err) {
       setError(
@@ -176,7 +204,49 @@ export default function Desk({
         <section>
           <h2>Delivery requests</h2>
           {d.requests.length === 0 && <p>No requests.</p>}
-          {d.requests.map((r) => (
+          <div className="queue-filters">
+            <label>
+              Find a request
+              <input
+                type="search"
+                placeholder="Location or request ID"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+            <label>
+              Delivery state
+              <select value={state} onChange={(e) => setState(e.target.value)}>
+                <option value="">All states</option>
+                {[...new Set(d.requests.map((r) => d.deliveries[r.id].state))]
+                  .sort()
+                  .map((value) => (
+                    <option key={value} value={value}>
+                      {value}
+                    </option>
+                  ))}
+                {state &&
+                  !d.requests.some(
+                    (r) => d.deliveries[r.id].state === state,
+                  ) && <option value={state}>{state}</option>}
+              </select>
+            </label>
+            <p aria-live="polite">
+              {matches.length} of {d.requests.length} · Highest priority first
+            </p>
+            {(search || state) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch("");
+                  setState("");
+                }}
+              >
+                Clear filters
+              </button>
+            )}
+          </div>
+          {matches.map((r) => (
             <button
               key={r.id}
               disabled={busy}
@@ -201,6 +271,9 @@ export default function Desk({
               {location(request.destination)} · {request.kits} kits
             </h2>
             <div className="info">
+              {!matches.some((item) => item.id === rid) && (
+                <p>Selected request {rid} is outside the current filters.</p>
+              )}
               <p role="status">
                 Delivery {delivery.state} · {d.reservations[rid]?.kits ?? 0}{" "}
                 reserved · {delivery.received} received
@@ -225,6 +298,42 @@ export default function Desk({
                   ))}
                 </select>
               </label>
+              {coordinator &&
+                vehicle &&
+                !["received", "cancelled", "partial", "dispatched"].includes(
+                  delivery.state,
+                ) && (
+                  <div className="dispatch-check" aria-live="polite">
+                    {free !== undefined && (
+                      <p>
+                        {free} kits available · {reserved} reserved across all
+                        requests
+                      </p>
+                    )}
+                    {vehicleBusy && (
+                      <strong>Vehicle reserved for another request.</strong>
+                    )}
+                    {!d.reservations[rid] && vehicle.location !== "depot" && (
+                      <strong>
+                        Vehicle must return to the depot before loading.
+                      </strong>
+                    )}
+                    {vehicle.capacity < request.kits && (
+                      <strong>
+                        Vehicle capacity is {request.kits - vehicle.capacity}{" "}
+                        kits short.
+                      </strong>
+                    )}
+                    {free !== undefined &&
+                      !d.reservations[rid] &&
+                      free < request.kits && (
+                        <strong>
+                          Stock is {request.kits - free} kits short for
+                          approval.
+                        </strong>
+                      )}
+                  </div>
+                )}
               <h3>Verified routes</h3>
               {display ? (
                 <>
@@ -232,9 +341,36 @@ export default function Desk({
                     <p>No verified route from {location(source!)}.</p>
                   )}
                   {display.options.routes.map((route) => (
-                    <p key={route.edges.join(",")}>
-                      <b>{route.minutes} min</b> · {route.edges.join(" → ")}
-                    </p>
+                    <details key={route.edges.join(",")} className="itinerary">
+                      <summary>
+                        <b>{route.minutes} min</b> · {route.edges.join(" → ")}
+                      </summary>
+                      <ol>
+                        {route.edges.map((id) => {
+                          const edge = edges.get(id);
+                          return (
+                            <li key={id}>
+                              {edge
+                                ? location(edge.source) +
+                                  " → " +
+                                  location(edge.target)
+                                : id}
+                              {edge &&
+                                "length_m" in edge &&
+                                typeof edge.length_m === "number" &&
+                                "minutes" in edge &&
+                                typeof edge.minutes === "number" && (
+                                  <>
+                                    {" "}
+                                    · {(edge.length_m / 1000).toFixed(2)} km ·{" "}
+                                    {edge.minutes} min
+                                  </>
+                                )}
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    </details>
                   ))}
                   {display.options.unresolved.map((edge) => (
                     <p key={edge}>
@@ -288,6 +424,30 @@ export default function Desk({
                       Approve plan
                     </button>
                   )}
+                  {!deliveryLoaded &&
+                    ["requested", "planned", "held", "approved"].includes(
+                      delivery.state,
+                    ) && (
+                      <button
+                        className="cancel-request"
+                        disabled={busy || !display || !!error}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              "Cancel " +
+                                rid +
+                                " for " +
+                                location(request.destination) +
+                                "? This releases any reserved kits and cannot be undone.",
+                            )
+                          ) {
+                            void run({ action: "cancel", request_id: rid });
+                          }
+                        }}
+                      >
+                        Cancel request
+                      </button>
+                    )}
                   <h3>Delivery timeline</h3>
                   <ol>
                     {display?.audit

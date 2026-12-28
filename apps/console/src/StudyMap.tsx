@@ -89,6 +89,9 @@ export default function StudyMap({ district, selected, select, token }: Props) {
   };
   const host = useRef<HTMLDivElement>(null);
   const markers = useRef(new Map<string, Marker>());
+  const focusRoad = useRef<(id: string) => void>(() => {});
+  const [ready, setReady] = useState(false);
+  const [road, setRoad] = useState("");
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (overlay === undefined) return;
@@ -100,6 +103,7 @@ export default function StudyMap({ district, selected, select, token }: Props) {
     for (const cell of layer?.cells ?? [])
       for (const ring of cell.geometry.coordinates)
         for (const [lon, lat] of ring) bounds.extend([lon, lat]);
+    const paths = new Map<string, number[][]>();
     let map: LibreMap;
     try {
       map = new LibreMap({
@@ -140,17 +144,19 @@ export default function StudyMap({ district, selected, select, token }: Props) {
                       : edge.id === "service"
                         ? [[76.385, 9.45]]
                         : [];
+                  const coordinates = current?.paths?.[edge.id] ?? [
+                    start,
+                    ...via,
+                    end,
+                  ];
+                  paths.set(edge.id, coordinates);
                   return {
                     type: "Feature",
-                    geometry: {
-                      type: "LineString",
-                      coordinates: current?.paths?.[edge.id] ?? [
-                        start,
-                        ...via,
-                        end,
-                      ],
+                    geometry: { type: "LineString", coordinates },
+                    properties: {
+                      id: edge.id,
+                      status: status(edge.id, edge.boundary),
                     },
-                    properties: { status: status(edge.id, edge.boundary) },
                   };
                 }),
               },
@@ -177,6 +183,17 @@ export default function StudyMap({ district, selected, select, token }: Props) {
                   water["Missing coverage"],
                 ],
                 "fill-opacity": 0.68,
+              },
+            },
+            {
+              id: "focus",
+              type: "line",
+              source: "roads",
+              filter: ["==", ["get", "id"], ""],
+              paint: {
+                "line-color": "#6862e9",
+                "line-width": 14,
+                "line-opacity": 0.65,
               },
             },
             {
@@ -211,7 +228,22 @@ export default function StudyMap({ district, selected, select, token }: Props) {
       setFailed(true);
       return;
     }
-    map.once("load", () => (map.getContainer().dataset.ready = "true"));
+    focusRoad.current = (id) => {
+      const coordinates = paths.get(id);
+      const extent = new LngLatBounds();
+      if (coordinates)
+        for (const [lon, lat] of coordinates) extent.extend([lon, lat]);
+      map.setFilter("focus", ["==", ["get", "id"], id]);
+      map.fitBounds(coordinates ? extent : bounds, {
+        padding: 45,
+        maxZoom: 14,
+        duration: 0,
+      });
+    };
+    map.once("load", () => {
+      map.getContainer().dataset.ready = "true";
+      setReady(true);
+    });
     map.addControl(new NavigationControl({ showCompass: false }));
     const pins = markers.current;
     district.locations.forEach((p, i) => {
@@ -252,6 +284,8 @@ export default function StudyMap({ district, selected, select, token }: Props) {
       );
     });
     return () => {
+      focusRoad.current = () => {};
+      setReady(false);
       pins.clear();
       map.remove();
     };
@@ -261,8 +295,47 @@ export default function StudyMap({ district, selected, select, token }: Props) {
       pin.getElement().setAttribute("aria-pressed", String(id === selected)),
     );
   }, [selected, district, overlay]);
+  useEffect(() => {
+    if (ready) focusRoad.current(road);
+  }, [ready, road]);
+  const selectedRoad = district.edges.find((edge) => edge.id === road);
   return (
     <>
+      {!failed && (
+        <div className="road-focus">
+          <label>
+            Inspect a road
+            <select
+              disabled={!ready}
+              value={road}
+              onChange={(e) => setRoad(e.target.value)}
+            >
+              <option value="">Entire district</option>
+              {district.edges.map((edge) => (
+                <option key={edge.id} value={edge.id}>
+                  {edge.id} — {status(edge.id, edge.boundary)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selectedRoad && (
+            <p aria-live="polite">
+              {
+                district.locations.find((p) => p.id === selectedRoad.source)
+                  ?.name
+              }{" "}
+              →{" "}
+              {
+                district.locations.find((p) => p.id === selectedRoad.target)
+                  ?.name
+              }{" "}
+              ·{" "}
+              {layer?.signals.find((s) => s.edge === road)?.reason ??
+                (layer ? "No radar signal" : "Radar unavailable")}
+            </p>
+          )}
+        </div>
+      )}
       <div
         ref={host}
         className="canvas"

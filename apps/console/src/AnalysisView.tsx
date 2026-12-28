@@ -33,6 +33,10 @@ export default function AnalysisView({
   const [replay, setReplay] = useState<District>();
   const [history, setHistory] = useState<History>();
   const [error, setError] = useState("");
+  const [attempt, retry] = useState(0);
+  const [fleetReady, setFleetReady] = useState(false);
+  const [loadingReplay, setLoadingReplay] = useState(false);
+  const [replayError, setReplayError] = useState("");
   const replayRequest = useRef(0);
   useEffect(() => {
     let live = true;
@@ -57,17 +61,28 @@ export default function AnalysisView({
             "The district changed. Refresh the district in the request desk.",
           );
       })
-      .catch(() => {});
+      .catch((err) => {
+        // Access-only roles can still download their authorized observations.
+        if (live && !(err instanceof Error && err.message === "403"))
+          setError("Fleet proposals unavailable.");
+      })
+      .finally(() => {
+        if (live) setFleetReady(true);
+      });
     return () => {
       live = false;
     };
-  }, [token, district.version]);
+  }, [token, district.version, attempt]);
   return (
     <section className="info">
       <h1>Access and fleet analysis</h1>
       <button
         disabled={
           !access ||
+          !fleetReady ||
+          !!error ||
+          loadingReplay ||
+          !!replayError ||
           (fleet !== undefined &&
             history?.version !== (replay?.version ?? district.version))
         }
@@ -107,9 +122,26 @@ export default function AnalysisView({
       >
         Export exercise report
       </button>
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <div role="alert">
+          {error}{" "}
+          <button
+            onClick={() => {
+              setFleetReady(false);
+              setError("");
+              setAccess(undefined);
+              setFleet(undefined);
+              retry((n) => n + 1);
+            }}
+          >
+            Retry analysis
+          </button>
+        </div>
+      )}
       <h2>Current road observations</h2>
-      {access?.layer ? (
+      {!access ? (
+        <p>{error ? "Observations unavailable." : "Loading observations…"}</p>
+      ) : access.layer ? (
         <>
           <p>
             {access.layer.source} · Observed {access.layer.captured_at} ·{" "}
@@ -172,19 +204,23 @@ export default function AnalysisView({
                 new FormData(event.currentTarget).get("revision"),
               );
               const request = ++replayRequest.current;
-              setReplay(undefined);
+              setLoadingReplay(true);
+              setReplayError("");
               try {
                 const result = await api<District>(
                   token,
                   "replay?version=" + version,
                 );
                 if (request === replayRequest.current) {
+                  if (result.version !== version || result.simulated !== true)
+                    throw Error();
                   setReplay(result);
-                  setError("");
                 }
               } catch {
                 if (request === replayRequest.current)
-                  setError("Replay unavailable for this revision.");
+                  setReplayError("Replay unavailable for this revision.");
+              } finally {
+                if (request === replayRequest.current) setLoadingReplay(false);
               }
             }}
           >
@@ -200,7 +236,22 @@ export default function AnalysisView({
               />
             </label>
             <button>View revision</button>
+            {(replay || loadingReplay || replayError) && (
+              <button
+                type="button"
+                onClick={() => {
+                  replayRequest.current++;
+                  setReplay(undefined);
+                  setReplayError("");
+                  setLoadingReplay(false);
+                }}
+              >
+                Return to current revision
+              </button>
+            )}
           </form>
+          {loadingReplay && <p role="status">Loading revision…</p>}
+          {replayError && <p role="alert">{replayError}</p>}
           <AccessHistory
             key={replay?.version ?? district.version}
             token={token}
