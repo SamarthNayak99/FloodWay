@@ -2,6 +2,7 @@
 
 import itertools
 import json
+from functools import lru_cache
 from math import cos, isfinite, radians
 from numbers import Integral, Real
 from pathlib import Path
@@ -18,6 +19,10 @@ from packages.geo.radar_exposure import exposure
 
 GEOD = Geod(ellps="WGS84")
 MAX_SNAP_METRES = 250
+MAX_NETWORK_NODES = 100_000
+MAX_NETWORK_EDGES = 250_000
+MAX_ROUTE_POINTS = 10_000
+CACHED_PATHS = 64
 # No WGS84 geodesic road segment can exceed roughly half Earth's circumference.
 MAX_SEGMENT_METRES = 20_100_000
 
@@ -99,6 +104,30 @@ def _node_id(value, *, json_key=False) -> int:
     raise ValueError("Invalid road node ID")
 
 
+def _find_path(graph, start, end, cutoff):
+    if start not in graph or end not in graph:
+        return None
+    if cutoff is None:
+        try:
+            _, path = nx.bidirectional_dijkstra(graph, start, end, weight="distance")
+        except nx.NetworkXNoPath:
+            return None
+    else:
+        # Bound exploration without building a full path per reachable node.
+        previous, _ = nx.dijkstra_predecessor_and_distance(
+            graph, start, cutoff=cutoff, weight="distance"
+        )
+        if end not in previous:
+            return None
+        path = [end]
+        while path[-1] != start:
+            path.append(previous[path[-1]][0])
+        path.reverse()
+    if len(path) > MAX_ROUTE_POINTS:
+        raise ValueError("Route is too detailed. Choose closer points.")
+    return tuple(path)
+
+
 class AtlasRouter:
     def __init__(self, dataset: dict, bounds=STUDY):
         west, south, east, north = _finite_values(bounds, 4, "study bounds")
@@ -112,6 +141,11 @@ class AtlasRouter:
         ):
             raise TypeError("Invalid road network: expected points and edges")
 
+        if (
+            len(dataset["points"]) > MAX_NETWORK_NODES
+            or len(dataset["edges"]) > MAX_NETWORK_EDGES
+        ):
+            raise ValueError("Road network exceeds the supported graph size")
         self.points = {}
         for raw_id, point in dataset["points"].items():
             node = _node_id(raw_id, json_key=True)
@@ -153,11 +187,14 @@ class AtlasRouter:
                 start, end, distance=distance, flood=flood, prior=prior, unknown=unknown
             )
         self.screened_graph = nx.DiGraph()
-        self.screened_graph.add_weighted_edges_from(
-            (start, end, edge["distance"])
+        self.screened_graph.add_edges_from(
+            (start, end, {"distance": edge["distance"]})
             for start, end, edge in self.graph.edges(data=True)
             if not (edge["flood"] or edge["prior"] or edge["unknown"])
         )
+        # Each immutable pack has its own cache. Never retain request coordinates,
+        # credentials, or mutable response objects.
+        self._path = lru_cache(maxsize=CACHED_PATHS)(_find_path)
         self.nodes = tuple(self.graph)
         if not self.nodes:
             raise ValueError("Empty road network")
@@ -170,14 +207,16 @@ class AtlasRouter:
     def read(cls, path: Path, bounds=STUDY):
         return cls(json.loads(path.read_text()), bounds=bounds)
 
-    def snap(self, point):
+    def snap(self, point, max_snap_m=MAX_SNAP_METRES):
+        if not 1 <= max_snap_m <= MAX_SNAP_METRES:
+            raise ValueError("Snap distance must be between 1 and 250 m.")
         lon, lat = _finite_values(point, 2, "route point")
         west, south, east, north = self.bounds
         if not west <= lon <= east or not south <= lat <= north:
             raise ValueError("Choose both points inside the selected study area.")
         # 110 km per degree is below WGS84 meridional and equatorial scale.
         # Widen the longitude search at the farthest possible latitude.
-        dy = MAX_SNAP_METRES / 110000
+        dy = max_snap_m / 110000
         dx = dy / max(1e-9, cos(radians(min(90, abs(lat) + dy))))
         candidates = np.sort(
             self.index.query(box(lon - dx, lat - dy, lon + dx, lat + dy))
@@ -187,13 +226,15 @@ class AtlasRouter:
             y = self.lat[candidates]
             _, _, metres = GEOD.inv(np.full_like(x, lon), np.full_like(y, lat), x, y)
             best = int(np.argmin(metres))
-            if metres[best] <= MAX_SNAP_METRES:
+            if metres[best] <= max_snap_m:
                 return self.nodes[candidates[best]], round(float(metres[best]))
-        raise ValueError("Choose a point within 250 m of a mapped road node.")
+        raise ValueError(
+            f"Choose a point within {max_snap_m:g} m of a mapped road node."
+        )
 
-    def summarize(self, nodes):
+    def summarize(self, nodes, include_evidence=False):
         segments = [self.graph[a][b] for a, b in itertools.pairwise(nodes)]
-        return {
+        summary = {
             "coordinates": [self.points[node] for node in nodes],
             **{
                 name + "_m": sum(segment[name] for segment in segments)
@@ -201,36 +242,49 @@ class AtlasRouter:
             },
         }
 
-    def route(self, origin, destination):
-        start, from_offset = self.snap(origin)
-        end, to_offset = self.snap(destination)
+        if include_evidence:
+            # Segment i connects coordinates i and i+1. Exposure lengths are
+            # totals along that edge, not inferred locations within the edge.
+            summary["segments"] = [
+                {name + "_m": value for name, value in segment.items()}
+                for segment in segments
+            ]
+        return summary
+
+    def route(
+        self,
+        origin,
+        destination,
+        *,
+        max_snap_m=MAX_SNAP_METRES,
+        max_distance_m=None,
+        include_evidence=False,
+    ):
+        if max_distance_m is not None and (
+            not isfinite(max_distance_m) or max_distance_m <= 0
+        ):
+            raise ValueError("Specify a positive route distance limit.")
+        start, from_offset = self.snap(origin, max_snap_m)
+        end, to_offset = self.snap(destination, max_snap_m)
         if start == end:
             raise ValueError("Choose two different points on the road network.")
-        try:
-            _, shortest = nx.bidirectional_dijkstra(
-                self.graph, start, end, weight="distance"
-            )
-        except nx.NetworkXNoPath:
+        shortest = self._path(self.graph, start, end, max_distance_m)
+        if shortest is None:
+            if max_distance_m is not None:
+                raise ValueError("No directed road path within the distance limit.")
             raise ValueError(
                 "No directed road path connects these points in the study area."
-            ) from None
+            )
 
-        alternative = None
-        if start in self.screened_graph and end in self.screened_graph:
-            try:
-                _, alternative = nx.bidirectional_dijkstra(
-                    self.screened_graph, start, end
-                )
-            except nx.NetworkXNoPath:
-                pass
+        alternative = self._path(self.screened_graph, start, end, max_distance_m)
         return {
             "verified": False,
             "origin": self.points[start],
             "destination": self.points[end],
             "origin_offset_m": from_offset,
             "destination_offset_m": to_offset,
-            "shortest": self.summarize(shortest),
-            "screened": self.summarize(alternative)
+            "shortest": self.summarize(shortest, include_evidence),
+            "screened": self.summarize(alternative, include_evidence)
             if alternative is not None
             else None,
         }

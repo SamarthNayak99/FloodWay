@@ -167,3 +167,71 @@ def test_identical_edges_deduplicate_but_conflicting_edges_never_override():
             ValueError, match="Conflicting duplicate directed road edge"
         ):
             AtlasRouter({"points": points, "edges": conflicting})
+
+
+def example_network():
+    return {
+        "points": {
+            1: (76.38, 9.41),
+            2: (76.39, 9.41),
+            3: (76.4, 9.41),
+            4: (76.39, 9.42),
+        },
+        "edges": [
+            [1, 2, 1100, 20, 100, 0],
+            [2, 3, 1100, 0, 0, 40],
+            [1, 4, 1600, 0, 0, 0],
+            [4, 3, 1600, 0, 0, 0],
+        ],
+    }
+
+
+def test_cutoff_constrains_both_paths_and_preserves_direction():
+    graph = example_network()
+    router = AtlasRouter(graph)
+    origin, destination = graph["points"][1], graph["points"][3]
+    with pytest.raises(ValueError, match="distance limit"):
+        router.route(origin, destination, max_distance_m=2199)
+    exact = router.route(origin, destination, max_distance_m=2200)
+    assert exact["shortest"]["distance_m"] == 2200
+    assert exact["screened"] is None
+    full = router.route(origin, destination, max_distance_m=3200)
+    assert full == router.route(origin, destination)
+    with pytest.raises(ValueError, match="distance limit"):
+        router.route(destination, origin, max_distance_m=3200)
+
+
+def test_segment_breakdown_and_cached_paths_are_independent():
+    graph = example_network()
+    router = AtlasRouter(graph)
+    origin, destination = graph["points"][1], graph["points"][3]
+    original = router.route(origin, destination)
+    assert "segments" not in original["shortest"]
+    original["shortest"]["coordinates"].clear()
+    detailed = router.route((76.3801, 9.41), destination, include_evidence=True)
+    assert detailed["origin_offset_m"] > 0
+    assert router._path.cache_info().hits == 2
+    for option in ("shortest", "screened"):
+        path = detailed[option]
+        assert len(path["segments"]) == len(path["coordinates"]) - 1 == 2
+        for key in ("distance_m", "flood_m", "prior_m", "unknown_m"):
+            assert sum(edge[key] for edge in path["segments"]) == path[key]
+    assert detailed["shortest"]["segments"][0]["flood_m"] == 20
+    assert detailed["shortest"]["segments"][1]["unknown_m"] == 40
+    with pytest.raises(ValueError, match="within 5 m"):
+        router.route((76.3801, 9.41), destination, max_snap_m=5)
+
+
+@pytest.mark.parametrize("limit", ["MAX_NETWORK_EDGES", "MAX_NETWORK_NODES"])
+def test_graph_limits(monkeypatch, limit):
+    monkeypatch.setattr("packages.geo.atlas_routing." + limit, 3)
+    with pytest.raises(ValueError, match="graph size"):
+        AtlasRouter(example_network())
+
+
+def test_limit_geometry_without_silently_truncating(monkeypatch):
+    monkeypatch.setattr("packages.geo.atlas_routing.MAX_ROUTE_POINTS", 2)
+    graph = example_network()
+    router = AtlasRouter(graph)
+    with pytest.raises(ValueError, match="closer points"):
+        router.route(graph["points"][1], graph["points"][3])

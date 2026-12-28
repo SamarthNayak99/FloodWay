@@ -22,7 +22,7 @@ from apps.api.domain import Role
 from apps.api.main import app
 from apps.api.seed import seed
 from apps.api.storage import engine
-from packages.geo.atlas_routing import AtlasRouter
+from packages.geo.atlas_routing import MAX_SNAP_METRES, AtlasRouter
 
 console = Path(__file__).resolve().parents[1] / "apps/console/dist"
 
@@ -215,13 +215,27 @@ def configure_atlas(service: FastAPI) -> None:
         end_lon: Annotated[float, Query(ge=-180, le=180)],
         end_lat: Annotated[float, Query(ge=-90, le=90)],
         region: str | None = None,
+        v: str | None = None,
+        max_snap_m: Annotated[float, Query(ge=1, le=MAX_SNAP_METRES)] = MAX_SNAP_METRES,
+        max_distance_m: Annotated[
+            float | None, Query(gt=0, allow_inf_nan=False)
+        ] = None,
+        include_evidence: bool = False,
     ) -> dict:
         if catalog and region is None:
             raise HTTPException(422, "Select an atlas region")
         if region not in routers:
             raise HTTPException(404, "No routing network for this region")
+        if v is not None and (region is None or versions[region] != v):
+            raise HTTPException(409, "Atlas version changed")
         try:
-            result = routers[region].route((start_lon, start_lat), (end_lon, end_lat))
+            result = routers[region].route(
+                (start_lon, start_lat),
+                (end_lon, end_lat),
+                max_snap_m=max_snap_m,
+                max_distance_m=max_distance_m,
+                include_evidence=include_evidence,
+            )
             if region is not None:
                 result.update(region=region, dataset_version=versions[region])
             return result

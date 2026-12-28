@@ -203,3 +203,30 @@ def test_startup_size_guards(tmp_path, monkeypatch, limit):
     monkeypatch.setattr("infra.demo." + limit, 0)
     with pytest.raises(ValueError, match="oversized|Oversized|region count"):
         service(monkeypatch)
+
+
+def test_versioned_route_controls(tmp_path, monkeypatch):
+    pilot(tmp_path, monkeypatch)
+    client, headers = service(monkeypatch)
+    version = client.get("/atlas-data/guwahati/manifest.json").json()["dataset_version"]
+    coords = {
+        "region": "guwahati",
+        "start_lon": 91.7101,
+        "start_lat": 26.14,
+        "end_lon": 91.72,
+        "end_lat": 26.14,
+    }
+
+    def route(**values):
+        return client.get("/atlas-route", params={**coords, **values}, headers=headers)
+
+    assert route(v="stale", max_snap_m=1).status_code == 409
+    for value in (0, 1, 251):
+        assert route(max_snap_m=value).status_code == 422
+    for value in (-1, 0, 999, "inf", "nan"):
+        assert route(max_distance_m=value).status_code == 422
+    result = route(v=version, max_snap_m=15, max_distance_m=1010, include_evidence=True)
+    assert result.status_code == 200
+    path = result.json()["shortest"]
+    assert path["segments"][0]["distance_m"] == path["unknown_m"]
+    assert result.json()["verified"] is False
