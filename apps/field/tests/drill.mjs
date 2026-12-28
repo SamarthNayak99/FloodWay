@@ -133,8 +133,7 @@ try {
   assert.equal(trip.state, "dispatched");
   assert.equal(trip.location, "shelter-1");
   // The operator confirms the rejected draft against the new snapshot.
-  queue.discard(receipt.key);
-  queue.enqueue({ ...receipt, version: refreshed.version, key: randomUUID() });
+  queue.requeue(receipt.key, refreshed.version, randomUUID());
   await assert.rejects(
     queue.flush(async (draft) => {
       assert.equal(await upload(draft), 200);

@@ -14,7 +14,14 @@ import { openDatabaseSync } from "expo-sqlite";
 import * as Crypto from "expo-crypto";
 import * as Location from "expo-location";
 import * as Picker from "expo-image-picker";
-import { outbox, locationAllowed, type District, type Entry } from "./queue";
+import {
+  canRequeue,
+  retryGateway,
+  outbox,
+  locationAllowed,
+  type District,
+  type Entry,
+} from "./queue";
 
 const endpoint = process.env.EXPO_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 const db = openDatabaseSync("field.sqlite");
@@ -189,12 +196,18 @@ function Field({
   function sync() {
     return task(async () => {
       await refresh();
-      await queue.flush(async (draft) => (await send("actions", draft)).status);
+      const { sent, rejected } = await queue.flush((draft) =>
+        retryGateway(async () => (await send("actions", draft)).status),
+      );
       await refresh();
+      const needsReview = queue.pending().length;
+      const summary =
+        sent || rejected ? `${sent} sent · ${rejected} rejected. ` : "";
       say(
-        queue.pending().length
-          ? "Review conflicts before creating new drafts."
-          : "Assignments up to date.",
+        summary +
+          (needsReview
+            ? `${needsReview} drafts need review before uploading.`
+            : "Assignments up to date."),
       );
     });
   }
@@ -352,7 +365,7 @@ function Field({
                           )
                         }
                         onPress={() => {
-                          queue.enqueue({
+                          const added = queue.enqueue({
                             action: "receipt",
                             key: key(),
                             version: data.version,
@@ -360,7 +373,11 @@ function Field({
                             kits: count,
                           });
                           setItems(queue.pending());
-                          say("Receipt queued. Sync to send.");
+                          say(
+                            added
+                              ? "Receipt queued. Sync to send."
+                              : "Review the existing receipt in the outbox.",
+                          );
                         }}
                       />
                     </>
@@ -424,34 +441,71 @@ function Field({
             />
           </View>
           <Text style={s.heading}>Outbox · {items.length}</Text>
-          {items.map(({ draft, status }: Entry) => (
-            <View style={s.card} key={draft.key}>
-              <Text>
-                {status} · {draft.action} · v{draft.version}
-              </Text>
-              <Text>
-                {draft.action === "receipt"
-                  ? draft.request_id + " · " + draft.kits + " kits"
-                  : draft.edge_id + " · " + draft.reason}
-              </Text>
-              {status === "conflict" && (
-                <>
-                  <Text>
-                    Compare the latest assignment. Discard this draft and
-                    re-enter only if still valid.
-                  </Text>
-                  <Button
-                    disabled={busy || !online}
-                    title="Discard draft after review"
-                    onPress={() => {
-                      queue.discard(draft.key);
-                      setItems(queue.pending());
-                    }}
-                  />
-                </>
-              )}
-            </View>
-          ))}
+          {items.map((entry: Entry) => {
+            const { draft, status, cause } = entry;
+            return (
+              <View style={s.card} key={draft.key}>
+                <Text>
+                  {status} · {draft.action} · v{draft.version}
+                </Text>
+                <Text>
+                  {draft.action === "receipt"
+                    ? draft.request_id + " · " + draft.kits + " kits"
+                    : draft.edge_id + " · " + draft.reason}
+                </Text>
+                {status === "conflict" && (
+                  <>
+                    <Text>
+                      {cause === "changed"
+                        ? "Server conflict. Check the draft against the latest assignment."
+                        : cause === "invalid"
+                          ? "Invalid submission. Correct the details in a new draft."
+                          : cause === "restore"
+                            ? "Saved before the restore. Confirm with the coordinator before entering a new draft."
+                            : "Review the latest assignment before creating another draft."}
+                    </Text>
+                    {canRequeue(entry, data) && (
+                      <Button
+                        disabled={busy || !online}
+                        title="Review and requeue"
+                        onPress={() =>
+                          Alert.alert(
+                            "Requeue at revision " + data.version + "?",
+                            draft.action === "receipt"
+                              ? `Confirm ${draft.kits} kits for ${draft.request_id} at ${data.deliveries[draft.request_id].location}. Sync to submit.`
+                              : `Confirm ${draft.edge_id} at ${draft.captured_at}. ${draft.reason}. Sync to submit.`,
+                            [
+                              { text: "Cancel", style: "cancel" },
+                              {
+                                text: "Requeue",
+                                onPress: () =>
+                                  task(async () => {
+                                    queue.requeue(
+                                      draft.key,
+                                      data.version,
+                                      key(),
+                                    );
+                                    say("Draft requeued. Sync to send.");
+                                  }),
+                              },
+                            ],
+                          )
+                        }
+                      />
+                    )}
+                    <Button
+                      disabled={busy || !online}
+                      title="Discard draft after review"
+                      onPress={() => {
+                        queue.discard(draft.key);
+                        setItems(queue.pending());
+                      }}
+                    />
+                  </>
+                )}
+              </View>
+            );
+          })}
         </>
       )}
     </>

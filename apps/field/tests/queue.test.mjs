@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { outbox, locationAllowed } from "../queue.ts";
+import { outbox, locationAllowed, retryGateway } from "../queue.ts";
 
 function open(path) {
   const db = new DatabaseSync(path);
@@ -13,6 +13,7 @@ function open(path) {
     getAllSync: (q, ...args) => db.prepare(q).all(...args),
   };
   return {
+    db,
     driver: outbox(store, "a"),
     sameDriver: outbox(store, "a"),
     other: outbox(store, "b"),
@@ -208,9 +209,156 @@ test("server rollback needs explicit reset and old drafts require review", async
   driver.resetAfterRestore();
   assert.equal(driver.cached(), undefined);
   assert.equal(driver.accept(restored).version, 3);
-  assert.deepEqual(driver.pending(), [{ draft, status: "conflict" }]);
+  assert.deepEqual(driver.pending(), [
+    { draft, status: "conflict", cause: "restore" },
+  ]);
   await driver.flush(async () => assert.fail("no replay across restore"));
   assert.equal(other.cached().version, 10);
   assert.equal(other.pending()[0].status, "pending");
   close();
+});
+
+test("sync reports outcomes and protects conflicting receipts across review", async (t) => {
+  const { driver, other, close } = open(":memory:");
+  t.after(close);
+  const receipt = {
+    action: "receipt",
+    key: "r1",
+    version: 1,
+    request_id: "trip",
+    kits: 10,
+  };
+  const snapshot = {
+    simulated: true,
+    version: 2,
+    vehicles: [{ id: "truck" }],
+    requests: [{ id: "trip", kits: 20, destination: "hall" }],
+    deliveries: {
+      trip: {
+        truck_id: "truck",
+        location: "hall",
+        remaining: [],
+        state: "held",
+      },
+    },
+  };
+  assert.equal(driver.enqueue(receipt), true);
+  assert.equal(driver.enqueue({ ...receipt, key: "r2" }), false);
+  assert.equal(other.enqueue(receipt), true);
+  driver.enqueue({
+    action: "report",
+    key: "alert",
+    version: 1,
+    edge_id: "closed",
+  });
+  driver.enqueue({
+    action: "report",
+    key: "ok",
+    version: 1,
+    edge_id: "bridge",
+  });
+  const result = await driver.flush(
+    async (d) => ({ r1: 409, alert: 422, ok: 200 })[d.key],
+  );
+  assert.deepEqual(result, { sent: 1, rejected: 2 });
+  assert.deepEqual(
+    driver.pending().map((x) => x.cause),
+    ["changed", "invalid"],
+  );
+  driver.accept(snapshot);
+  assert.throws(() => driver.requeue("r1", 2, "new"), /unavailable/);
+  snapshot.deliveries.trip.state = "dispatched";
+  driver.accept({ ...snapshot, version: 3 });
+  assert.throws(() => driver.requeue("r1", 2, "new"), /unavailable/);
+  assert.throws(() => driver.requeue("alert", 3, "other"), /unavailable/);
+  assert.throws(() => driver.requeue("r1", 3, "alert"), /UNIQUE/);
+  assert.equal(driver.pending()[0].draft.key, "r1");
+  driver.requeue("r1", 3, "new");
+  assert.deepEqual(driver.pending()[0], {
+    status: "pending",
+    draft: { ...receipt, key: "new", version: 3 },
+  });
+  assert.equal(other.pending()[0].draft.key, "r1");
+});
+
+test("retry only temporary gateway failures within a bounded budget", async () => {
+  const delays = [];
+  const wait = async (ms) => delays.push(ms);
+  const codes = [503, 504, 200];
+  assert.equal(await retryGateway(async () => codes.shift(), wait), 200);
+  assert.deepEqual(delays, [500, 1500]);
+  delays.length = 0;
+  for (const code of [401, 403, 409, 422, 429])
+    assert.equal(await retryGateway(async () => code, wait), code);
+  assert.deepEqual(delays, []);
+  let attempts = 0;
+  assert.equal(
+    await retryGateway(async () => {
+      attempts++;
+      return 502;
+    }, wait),
+    502,
+  );
+  assert.equal(attempts, 3);
+});
+
+test("failed restore rolls back draft quarantine and preserves the cache", (t) => {
+  const { db, driver, close } = open(":memory:");
+  t.after(close);
+  driver.save({
+    simulated: true,
+    version: 4,
+    vehicles: [{ id: "truck" }],
+    requests: [],
+    deliveries: {},
+  });
+  driver.enqueue({
+    action: "report",
+    key: "warning",
+    version: 4,
+    edge_id: "bridge",
+  });
+  db.exec(`CREATE TRIGGER block_reset BEFORE DELETE ON cache BEGIN
+    SELECT RAISE(ABORT, 'simulated disk failure');
+  END`);
+  assert.throws(() => driver.resetAfterRestore(), /simulated disk failure/);
+  assert.equal(driver.cached().version, 4);
+  assert.equal(driver.pending()[0].status, "pending");
+  db.exec("DROP TRIGGER block_reset");
+  driver.resetAfterRestore();
+  assert.equal(driver.pending()[0].cause, "restore");
+});
+
+test("reviewed warning retains original observation metadata", async (t) => {
+  const { driver, close } = open(":memory:");
+  t.after(close);
+  const report = {
+    key: "observation",
+    action: "report",
+    version: 4,
+    edge_id: "bridge",
+    reason: "Water",
+    captured_at: "2025-01-01T08:00:00Z",
+    warning: true,
+  };
+  driver.enqueue(report);
+  await driver.flush(async () => 409);
+  const latest = {
+    simulated: true,
+    version: 5,
+    vehicles: [{ id: "truck" }],
+    requests: [],
+    deliveries: {},
+    clock: "2025-01-01T09:00:00Z",
+    edges: [],
+  };
+  driver.accept(latest);
+  assert.throws(() => driver.requeue(report.key, 5, "new"), /unavailable/);
+  driver.accept({ ...latest, version: 6, edges: [{ id: "bridge" }] });
+  driver.requeue(report.key, 6, "new");
+  assert.deepEqual(driver.pending()[0].draft, {
+    ...report,
+    version: 6,
+    key: "new",
+  });
 });
