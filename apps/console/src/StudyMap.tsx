@@ -28,7 +28,7 @@ type Overlay = {
   };
 };
 const roads = {
-  verified: "#116255",
+  verified: "#154da6",
   review: "#ae5700",
   closed: "#b51f42",
   unknown: "#566477",
@@ -166,7 +166,7 @@ export default function StudyMap({ district, selected, select, token }: Props) {
             {
               id: "ground",
               type: "background",
-              paint: { "background-color": "#e1ece7" },
+              paint: { "background-color": "#eef5ff" },
             },
             {
               id: "observations",
@@ -191,7 +191,7 @@ export default function StudyMap({ district, selected, select, token }: Props) {
               source: "roads",
               filter: ["==", ["get", "id"], ""],
               paint: {
-                "line-color": "#6862e9",
+                "line-color": "#1164ea",
                 "line-width": 14,
                 "line-opacity": 0.65,
               },
@@ -260,7 +260,7 @@ export default function StudyMap({ district, selected, select, token }: Props) {
         Object.assign(badge.style, {
           fontSize: "12px",
           padding: "3px 7px",
-          background: "#553c86",
+          background: "#155eef",
           border: "1px solid white",
           color: "white",
           whiteSpace: "nowrap",
