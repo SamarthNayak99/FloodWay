@@ -315,6 +315,7 @@ test("warning history includes field and imported evidence without a radar layer
 test("switches atlas regions and rejects routes from a different data version", async ({
   page,
 }) => {
+  test.setTimeout(60000);
   const regions = [
     { id: "kuttanad", name: "Kuttanad", state: "Kerala" },
     { id: "guwahati", name: "Guwahati", state: "Assam" },
@@ -353,13 +354,17 @@ test("switches atlas regions and rejects routes from a different data version", 
           bounds: bounds[index],
           dataset_version: "dataset-" + index,
           water: index === 0 ? {} : undefined,
+          before: index === 0 ? { captured_at: "2018-07-28" } : undefined,
+          after: index === 0 ? { captured_at: "2018-08-21" } : undefined,
           routing: true,
           optical: { date: "2025-03-06" },
           route: { from, to, length_m: 8700 },
         },
       });
     }
-    if (["optical.png", "water.png"].includes(parts[3]))
+    if (
+      ["optical.png", "water.png", "before.png", "after.png"].includes(parts[3])
+    )
       return route.fulfill({ contentType: "image/png", body: image });
     return route.fulfill({ json: { type: "FeatureCollection", features: [] } });
   });
@@ -419,7 +424,36 @@ test("switches atlas regions and rejects routes from a different data version", 
 
   await open(page);
   await page.getByRole("button", { name: "Retry map" }).click();
-  await expect(page.getByRole("heading", { name: "Kuttanad" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Kuttanad" })).toBeVisible({
+    timeout: 18000,
+  });
+  const map = page.getByRole("region", { name: "Kuttanad satellite map" });
+  await expect(map).toHaveAttribute("data-ready", "true", { timeout: 18000 });
+  const event = page.getByRole("button", { name: "Flood event" });
+  const imagery = page.waitForResponse((r) => r.url().includes("after.png"));
+  await event.click();
+  expect((await imagery).ok()).toBeTruthy();
+  await expect(event).toHaveAttribute("aria-pressed", "true");
+  await expect(
+    page.getByRole("button", { name: "Calculate routes" }),
+  ).toBeVisible();
+  const pin = map.locator(".atlas-endpoint").first();
+  const input = page.getByLabel("Start", { exact: true });
+  const original = await input.inputValue();
+  const position = await pin.boundingBox();
+  if (!position) throw new Error("Missing start marker");
+  await page.mouse.move(position.x + 15, position.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(position.x + 45, position.y - 20, { steps: 8 });
+  await page.mouse.up();
+  await expect(input).not.toHaveValue(original);
+  await expect(map.locator(".atlas-endpoint")).toHaveCount(2);
+  await page.getByRole("button", { name: "Pick start" }).click();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("button", { name: "Pick start" }),
+  ).toHaveAttribute("aria-pressed", "false");
+  await input.fill(original);
   await page.getByText("Route settings").click();
   await page.getByLabel(/Maximum snap/).fill("75");
   await page.getByLabel(/Maximum route/).fill("12");
@@ -432,6 +466,15 @@ test("switches atlas regions and rejects routes from a different data version", 
   await expect(page.getByRole("progressbar")).toHaveAttribute("value", "50");
   await page.getByText("Highest water exposure").click();
   await page.getByRole("button", { name: /Segment 1/ }).click();
+  await expect(page.getByRole("button", { name: /Segment 1/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.getByRole("button", { name: "Clear highlight" }).click();
+  await expect(page.getByRole("button", { name: /Segment 1/ })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
   await page.getByRole("button", { name: "Fit route" }).click();
   const track = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download GPX" }).click();
@@ -468,6 +511,12 @@ test("switches atlas regions and rejects routes from a different data version", 
   await page.getByRole("button", { name: "Download GeoJSON" }).click();
   const file = await pending;
   expect(file.suggestedFilename()).toBe("floodway-guwahati-route.geojson");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    )
+    .toBe(true);
   const raw = await readFile(await file.path(), "utf8");
   expect(raw).not.toContain("local-fixture");
   expect(JSON.parse(raw)).toMatchObject({

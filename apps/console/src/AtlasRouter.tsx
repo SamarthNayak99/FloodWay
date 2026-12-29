@@ -63,6 +63,8 @@ export default function AtlasRouter({
   picking,
   setPicking,
   picked,
+  preview,
+  highlighted,
   focus,
   onRoute,
 }: {
@@ -76,7 +78,9 @@ export default function AtlasRouter({
   picking: Endpoint | null;
   setPicking: (endpoint: Endpoint | null) => void;
   picked?: { endpoint: Endpoint; point: Coordinate };
-  focus: (points: Coordinate[]) => void;
+  preview: (points: [Coordinate?, Coordinate?]) => void;
+  highlighted: number | null;
+  focus: (points: Coordinate[], segment?: number) => void;
   onRoute: (route: Route | null) => void;
 }) {
   const [snap, setSnap] = useState("");
@@ -91,6 +95,21 @@ export default function AtlasRouter({
   const request = useRef<AbortController>(null);
 
   useEffect(() => () => request.current?.abort(), []);
+
+  useEffect(() => {
+    const [west, south, east, north] = bounds;
+    function validPoint(text: string): Coordinate | undefined {
+      try {
+        const [lon, lat] = parsePoint(text);
+        if (lon >= west && lon <= east && lat >= south && lat <= north)
+          return [lon, lat];
+      } catch {
+        // Hide incomplete coordinates while the user is editing.
+        return undefined;
+      }
+    }
+    preview([validPoint(start), validPoint(end)]);
+  }, [start, end, bounds, preview]);
 
   useEffect(() => {
     if (!picked) return;
@@ -428,10 +447,11 @@ export default function AtlasRouter({
                   {hotspots.map(({ index, water }) => (
                     <button
                       key={index}
+                      aria-pressed={highlighted === index}
                       type="button"
                       className="atlas-export"
                       onClick={() =>
-                        focus(route.coordinates.slice(index, index + 2))
+                        focus(route.coordinates.slice(index, index + 2), index)
                       }
                     >
                       Segment {index + 1} · {length(water)}
@@ -473,16 +493,22 @@ export default function AtlasRouter({
               : "No paired radar observations."}{" "}
             Passability is unverified.
           </p>
-          <button
-            type="button"
-            className="atlas-export"
-            onClick={downloadRoute}
-          >
-            Download GeoJSON
-          </button>
-          <button type="button" className="atlas-export" onClick={exportTrack}>
-            Download GPX
-          </button>
+          <div className="atlas-downloads">
+            <button
+              type="button"
+              className="atlas-export"
+              onClick={downloadRoute}
+            >
+              Download GeoJSON
+            </button>
+            <button
+              type="button"
+              className="atlas-export"
+              onClick={exportTrack}
+            >
+              Download GPX
+            </button>
+          </div>
         </div>
       )}
     </div>

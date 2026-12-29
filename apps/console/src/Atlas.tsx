@@ -69,6 +69,7 @@ export default function Atlas({
   const [water, showWater] = useState(hasWater);
   const updatePlanned = useCallback((next: Route | null) => {
     setPlanned(next);
+    setHighlighted(null);
     if (next) showRoute(true);
   }, []);
   const [roads, showRoads] = useState(true);
@@ -79,12 +80,14 @@ export default function Atlas({
     endpoint: "start" | "end";
     point: Coordinate;
   }>();
+  const [draft, setDraft] = useState<[Coordinate?, Coordinate?]>([]);
+  const [highlighted, setHighlighted] = useState<number | null>(null);
   const from =
     planned?.coordinates[0] ??
-    (planned === undefined ? manifest.route?.from : undefined);
+    (planned === undefined ? manifest.route?.from : draft[0]);
   const to =
     planned?.coordinates.at(-1) ??
-    (planned === undefined ? manifest.route?.to : undefined);
+    (planned === undefined ? manifest.route?.to : draft[1]);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
   const host = useRef<HTMLDivElement>(null);
@@ -94,6 +97,7 @@ export default function Atlas({
   const initial = manifest.optical ? "optical" : "after";
 
   function fit() {
+    setHighlighted(null);
     map.current?.fitBounds(manifest.bounds, { padding: 18, duration: 350 });
   }
 
@@ -136,6 +140,10 @@ export default function Atlas({
             roads: { type: "geojson", data: assetUrl("roads.geojson") },
             ...(manifest.route || manifest.routing
               ? {
+                  inspection: {
+                    type: "geojson",
+                    data: { type: "FeatureCollection", features: [] },
+                  },
                   route: {
                     type: "geojson",
                     data: { type: "FeatureCollection", features: [] },
@@ -147,7 +155,7 @@ export default function Atlas({
             {
               id: "background",
               type: "background",
-              paint: { "background-color": "#192824" },
+              paint: { "background-color": "#e9f1ff" },
             },
             {
               id: "imagery",
@@ -208,7 +216,7 @@ export default function Atlas({
                     source: "route",
                     layout: { "line-cap": "round", "line-join": "round" },
                     paint: {
-                      "line-color": "#102324",
+                      "line-color": "#ffffff",
                       "line-width": 6.5,
                       "line-opacity": 0.94,
                     },
@@ -218,7 +226,14 @@ export default function Atlas({
                     type: "line",
                     source: "route",
                     layout: { "line-cap": "round", "line-join": "round" },
-                    paint: { "line-color": "#ffbf59", "line-width": 3.6 },
+                    paint: { "line-color": "#155eef", "line-width": 3.6 },
+                  },
+                  {
+                    id: "inspected-segment",
+                    type: "line",
+                    source: "inspection",
+                    layout: { "line-cap": "round" },
+                    paint: { "line-color": "#f58517", "line-width": 6 },
                   },
                 ] as const)
               : []),
@@ -249,8 +264,10 @@ export default function Atlas({
     };
   }, [manifest, initial, west, south, east, north, assetUrl, hasWater]);
 
+  const loadedScene = useRef(initial);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || loadedScene.current === scene) return;
+    loadedScene.current = scene;
     const source = map.current?.getSource("imagery") as ImageSource | undefined;
     source?.updateImage({ url: assetUrl(scene + ".png") });
   }, [ready, scene, assetUrl]);
@@ -262,6 +279,7 @@ export default function Atlas({
       ["roads", roads],
       ["route-outline", route],
       ["route", route],
+      ["inspected-segment", route],
     ] as const) {
       if (map.current?.getLayer(layer))
         map.current.setLayoutProperty(
@@ -280,7 +298,7 @@ export default function Atlas({
     if (!ready || !instance || !picking) return;
     const canvas = instance.getCanvas();
     canvas.style.cursor = "crosshair";
-    if (window.matchMedia("(max-width: 780px)").matches)
+    if (window.matchMedia("(max-width: 820px)").matches)
       host.current?.scrollIntoView({ block: "center" });
     const select = (event: { lngLat: { lng: number; lat: number } }) => {
       setPicked({
@@ -289,9 +307,14 @@ export default function Atlas({
       });
       setPicking(null);
     };
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setPicking(null);
+    };
+    document.addEventListener("keydown", cancel);
     instance.on("click", select);
     return () => {
       canvas.style.cursor = "";
+      document.removeEventListener("keydown", cancel);
       instance.off("click", select);
     };
   }, [ready, picking]);
@@ -320,6 +343,36 @@ export default function Atlas({
             : [],
         });
     }
+  }, [ready, manifest.route, planned, assetUrl]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const source = map.current?.getSource("inspection") as
+      GeoJSONSource | undefined;
+    source?.setData({
+      type: "FeatureCollection",
+      features:
+        planned && highlighted !== null
+          ? [
+              {
+                type: "Feature",
+                properties: {},
+                geometry: {
+                  type: "LineString",
+                  coordinates: planned.coordinates.slice(
+                    highlighted,
+                    highlighted + 2,
+                  ),
+                },
+              },
+            ]
+          : [],
+    });
+  }, [ready, planned, highlighted]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (!ready || !instance) return;
     endpoints.current.forEach((marker) => marker.remove());
     endpoints.current = [from, to].flatMap((coords, index) => {
       if (!coords) return [];
@@ -328,9 +381,39 @@ export default function Atlas({
       element.textContent = index === 0 ? "A" : "B";
       element.setAttribute("aria-hidden", "true");
       element.hidden = !route;
-      return [new Marker({ element }).setLngLat(coords).addTo(instance)];
+      const endpoint = index === 0 ? "start" : "end";
+      const draggable = Boolean(
+        manifest.routing && panel === "route" && !picking,
+      );
+      if (draggable)
+        element.title =
+          "Drag to move " + (index === 0 ? "start" : "destination");
+      const marker = new Marker({ element, draggable })
+        .setLngLat(coords)
+        .addTo(instance);
+      marker.on("dragend", () => {
+        const { lng, lat } = marker.getLngLat();
+        if (lng < west || lng > east || lat < south || lat > north) {
+          marker.setLngLat(coords);
+          return;
+        }
+        setPicked({ endpoint, point: [lng, lat] });
+      });
+      return [marker];
     });
-  }, [ready, manifest.route, planned, from, to, route, assetUrl]);
+  }, [
+    ready,
+    manifest.routing,
+    from,
+    to,
+    route,
+    picking,
+    panel,
+    west,
+    east,
+    south,
+    north,
+  ]);
 
   const scenes: { id: Scene; name: string; source: string; date: string }[] = [
     ...(manifest.optical
@@ -401,6 +484,26 @@ export default function Atlas({
       </div>
       <div className="atlas-grid">
         <div className="atlas-map-panel">
+          {scenes.length > 1 && (
+            <div
+              role="group"
+              className="atlas-scenes"
+              aria-label="Satellite scene"
+            >
+              {scenes.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={item.source + " · " + item.date}
+                  aria-pressed={scene === item.id}
+                  disabled={!ready}
+                  onClick={() => setScene(item.id)}
+                >
+                  {item.name}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="atlas-canvas">
             <div
               className="atlas-map"
@@ -413,6 +516,23 @@ export default function Atlas({
               <strong>{selected.source}</strong>
               <time dateTime={selected.date}>{selected.date}</time>
             </div>
+            {picking && (
+              <div className="atlas-map-hint">
+                Pick {picking === "start" ? "start" : "destination"}
+                <button type="button" onClick={() => setPicking(null)}>
+                  Cancel
+                </button>
+              </div>
+            )}
+            {!picking && highlighted !== null && route && (
+              <div className="atlas-map-hint">
+                <span className="atlas-segment-key" />
+                Segment {highlighted + 1}
+                <button type="button" onClick={() => setHighlighted(null)}>
+                  Clear highlight
+                </button>
+              </div>
+            )}
             {error && (
               <p className="atlas-error" role="alert">
                 {error}
@@ -442,7 +562,10 @@ export default function Atlas({
               </button>
               <button
                 aria-pressed={panel === "layers"}
-                onClick={() => setPanel("layers")}
+                onClick={() => {
+                  setPicking(null);
+                  setPanel("layers");
+                }}
               >
                 Map layers
               </button>
@@ -468,7 +591,10 @@ export default function Atlas({
                 setPicking={setPicking}
                 picked={picked}
                 onRoute={updatePlanned}
-                focus={(points) => {
+                preview={setDraft}
+                highlighted={route ? highlighted : null}
+                focus={(points, segment) => {
+                  setHighlighted(segment ?? null);
                   const extent = new LngLatBounds();
                   points.forEach((point) => extent.extend(point));
                   showRoute(true);
@@ -477,30 +603,13 @@ export default function Atlas({
                     maxZoom: 17,
                     duration: 350,
                   });
-                  if (window.matchMedia("(max-width: 780px)").matches)
+                  if (window.matchMedia("(max-width: 820px)").matches)
                     host.current?.scrollIntoView({ block: "center" });
                 }}
               />
             )}
           </div>
           <div hidden={panel !== "layers"}>
-            <div className="atlas-panel-group">
-              <h2>Imagery</h2>
-              <div className="atlas-scenes" aria-label="Satellite scene">
-                {scenes.map((item) => (
-                  <button
-                    key={item.id}
-                    aria-pressed={scene === item.id}
-                    onClick={() => setScene(item.id)}
-                  >
-                    <strong>{item.name}</strong>
-                    <span>
-                      {item.source} · {item.date}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
             <div className="atlas-panel-group">
               <h2>Map layers</h2>
               {hasWater && (
