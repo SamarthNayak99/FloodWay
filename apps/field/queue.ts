@@ -14,9 +14,47 @@ export type District = {
   clock: string;
   requests: { id: string; destination: string; kits: number }[];
   deliveries: Record<string, Trip>;
-  edges: { id: string; target: string }[];
+  locations?: { id: string; name: string }[];
+  edges: { id: string; source?: string; target: string }[];
   vehicles: { id: string }[];
 };
+export type WarningForm = { edge: string; reason: string; capturedAt: string };
+
+export function place(d: District, id: string) {
+  return d.locations?.find((location) => location.id === id)?.name ?? id;
+}
+
+export function roadMatches(d: District, text: string) {
+  const query = text.trim().toLowerCase();
+  if (!query) return [];
+  return d.edges
+    .filter((edge) =>
+      [
+        edge.id,
+        edge.source && place(d, edge.source),
+        place(d, edge.target),
+      ].some((field) => field?.toLowerCase().includes(query)),
+    )
+    .slice(0, 5);
+}
+
+export function tripCards(d: District) {
+  const priority = ["held", "dispatched", "approved"];
+  const rank = (id: string) => {
+    const index = priority.indexOf(d.deliveries[id].state);
+    return index < 0 ? priority.length : index;
+  };
+  return [...d.requests]
+    .sort((a, b) => rank(a.id) - rank(b.id))
+    .map((request) => {
+      const trip = d.deliveries[request.id];
+      const next = d.edges.find((e) => e.id === trip.remaining[0])?.target;
+      const arrived =
+        trip.location === request.destination && trip.remaining.length === 0;
+      return { request, trip, next, arrived };
+    });
+}
+
 type Command =
   | { action: "receipt"; request_id: string; kits: number }
   | {
@@ -86,6 +124,7 @@ export function assignments(d: District) {
     version: d.version,
     clock: d.clock,
     vehicles: d.vehicles,
+    locations: d.locations?.map(({ id, name }) => ({ id, name })),
     edges: d.edges,
     requests,
     deliveries: Object.fromEntries(
@@ -105,6 +144,48 @@ export function outbox(db: Store, owner: string) {
   db.runSync(
     "CREATE TABLE IF NOT EXISTS queue(owner TEXT, id TEXT, data TEXT NOT NULL,status TEXT NOT NULL, PRIMARY KEY(owner,id))",
   );
+  db.runSync(
+    "CREATE TABLE IF NOT EXISTS warning_form(owner TEXT PRIMARY KEY,data TEXT NOT NULL)",
+  );
+  function warning(): WarningForm | undefined {
+    const row = db.getAllSync<{ data: string }>(
+      "SELECT data FROM warning_form WHERE owner=?",
+      owner,
+    )[0];
+    return row && JSON.parse(row.data);
+  }
+  function saveWarning(form?: WarningForm) {
+    if (!form || (!form.edge && !form.reason)) {
+      db.runSync("DELETE FROM warning_form WHERE owner=?", owner);
+      return;
+    }
+    db.runSync(
+      "INSERT OR REPLACE INTO warning_form VALUES (?,?)",
+      owner,
+      JSON.stringify(form),
+    );
+  }
+  function queueWarning(draft: Draft & { action: "report" }) {
+    db.runSync("SAVEPOINT submit_warning");
+    try {
+      const form = warning();
+      if (
+        !form ||
+        form.edge.trim() !== draft.edge_id ||
+        form.reason.trim() !== draft.reason ||
+        form.capturedAt !== draft.captured_at
+      ) {
+        throw Error("Warning changed. Review the saved form.");
+      }
+      enqueue(draft);
+      saveWarning();
+      db.runSync("RELEASE submit_warning");
+    } catch (error) {
+      db.runSync("ROLLBACK TO submit_warning");
+      db.runSync("RELEASE submit_warning");
+      throw error;
+    }
+  }
   function pending(): Entry[] {
     return db
       .getAllSync<{ data: string; status: string }>(
@@ -223,6 +304,7 @@ export function outbox(db: Store, owner: string) {
       throw Error("Action unavailable. Sync and review the draft again.");
   }
   function invalidate() {
+    saveWarning();
     db.runSync("DELETE FROM cache WHERE owner=?", owner);
   }
   function discard(id: string) {
@@ -259,6 +341,9 @@ export function outbox(db: Store, owner: string) {
   }
   return {
     pending,
+    saveWarning,
+    warning,
+    queueWarning,
     save,
     accept,
     cached,

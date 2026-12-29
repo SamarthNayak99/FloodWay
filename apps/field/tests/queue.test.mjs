@@ -4,7 +4,14 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { outbox, locationAllowed, retryGateway } from "../queue.ts";
+import {
+  outbox,
+  locationAllowed,
+  retryGateway,
+  tripCards,
+  place,
+  roadMatches,
+} from "../queue.ts";
 
 function open(path) {
   const db = new DatabaseSync(path);
@@ -361,4 +368,107 @@ test("reviewed warning retains original observation metadata", async (t) => {
     version: 6,
     key: "new",
   });
+});
+
+test("unfinished warnings stay local to the driver and survive a restart", (t) => {
+  const folder = mkdtempSync(join(tmpdir(), "field-warning-"));
+  t.after(() => rmSync(folder, { recursive: true }));
+  const path = join(folder, "field.sqlite");
+  const first = open(path);
+  const form = {
+    edge: "service",
+    reason: "Ramp submerged",
+    capturedAt: "2018-08-21T10:00:00Z",
+  };
+  first.driver.saveWarning(form);
+  first.close();
+  const { driver, other, close } = open(path);
+  t.after(close);
+  assert.deepEqual(driver.warning(), form);
+  assert.equal(other.warning(), undefined);
+  assert.equal(driver.pending().length, 0);
+  other.saveWarning(form);
+  driver.invalidate();
+  assert.equal(driver.warning(), undefined);
+  assert.deepEqual(other.warning(), form);
+  other.resetAfterRestore();
+  assert.equal(other.warning(), undefined);
+});
+
+test("warning submission is atomic and rejects stale or repeated taps", (t) => {
+  const { driver, db, close } = open(":memory:");
+  t.after(close);
+  const form = {
+    edge: "service",
+    reason: "Water",
+    capturedAt: "2018-08-21T10:00:00Z",
+  };
+  driver.saveWarning(form);
+  const command = {
+    action: "report",
+    key: "r",
+    version: 3,
+    edge_id: form.edge,
+    reason: form.reason,
+    captured_at: form.capturedAt,
+    warning: true,
+  };
+  assert.throws(
+    () => driver.queueWarning({ ...command, reason: "stale" }),
+    /changed/,
+  );
+  db.exec(
+    "CREATE TRIGGER fail_submit BEFORE DELETE ON warning_form BEGIN SELECT RAISE(ABORT, 'full'); END",
+  );
+  assert.throws(() => driver.queueWarning(command), /full/);
+  assert.deepEqual(driver.warning(), form);
+  assert.equal(driver.pending().length, 0);
+  db.exec("DROP TRIGGER fail_submit");
+  driver.queueWarning(command);
+  assert.equal(driver.warning(), undefined);
+  assert.throws(
+    () => driver.queueWarning({ ...command, key: "again" }),
+    /changed/,
+  );
+  assert.deepEqual(driver.pending(), [{ draft: command, status: "pending" }]);
+});
+
+test("cached trip cards prioritize holds, distinguish arrival and search stops", (t) => {
+  const { driver, close } = open(":memory:");
+  t.after(close);
+  const trip = { truck_id: "one", location: "hall", remaining: [] };
+  const original = ["done", "moving", "hold", "ready"];
+  const cached = driver.save({
+    simulated: true,
+    version: 1,
+    vehicles: [{ id: "one" }],
+    requests: original.map((id) => ({ id, destination: "hall", kits: 40 })),
+    deliveries: {
+      done: { ...trip, state: "received" },
+      moving: { ...trip, state: "dispatched", remaining: ["missing"] },
+      hold: { ...trip, state: "held" },
+      ready: { ...trip, state: "dispatched" },
+    },
+    locations: [
+      { id: "hall", name: "East Hall" },
+      { id: "ramp", name: "Lake Ramp" },
+    ],
+    edges: [{ id: "service", source: "ramp", target: "hall" }],
+  });
+  const cards = tripCards(cached);
+  assert.deepEqual(
+    cards.map((c) => c.request.id),
+    ["hold", "moving", "ready", "done"],
+  );
+  assert.deepEqual(
+    cached.requests.map((r) => r.id),
+    original,
+  );
+  assert.equal(cards[1].arrived, false);
+  assert.equal(cards[2].arrived, true);
+  assert.equal(place(cached, "hall"), "East Hall");
+  assert.equal(place({ ...cached, locations: undefined }, "hall"), "hall");
+  for (const text of [" East ", "RAMP", "ser"])
+    assert.deepEqual(roadMatches(cached, text), cached.edges);
+  assert.deepEqual(roadMatches(cached, "unknown"), []);
 });
