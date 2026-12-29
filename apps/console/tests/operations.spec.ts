@@ -165,3 +165,119 @@ test("block incomplete reports and recover from failed fleet and history request
   await expect(page.getByText("-80", { exact: true })).toBeVisible();
   await expect(report).toBeEnabled();
 });
+
+test("summarize remaining demand, focus a hold and select the smallest eligible truck", async ({
+  page,
+}) => {
+  const data = structuredClone(district);
+  data.vehicles.reverse();
+  data.deliveries["request-3"].state = "held";
+  data.deliveries["request-2"].state = "partial";
+  data.deliveries["request-2"].received = 10;
+  await page.route("**/v1/me", (route) =>
+    route.fulfill({ json: { role: "coordinator" } }),
+  );
+  await page.route("**/v1/audit", (route) => route.fulfill({ json: [] }));
+  await page.route("**/v1/routes?*", (route) =>
+    route.fulfill({ json: { version: 2, routes: [], unresolved: [] } }),
+  );
+  await open(page, data);
+  await page.getByRole("button", { name: "Request desk" }).click();
+  const total =
+    data.requests.reduce(
+      (sum: number, item: { kits: number }) => sum + item.kits,
+      0,
+    ) - 10;
+  await expect(
+    page.getByRole("group", { name: "Delivery backlog" }),
+  ).toContainText(total + " kits");
+  await page.getByRole("button", { name: /Review holds/ }).click();
+  await expect(page.getByLabel("Delivery state")).toHaveValue("held");
+  await expect(page.getByRole("status")).toContainText("Delivery held");
+  await page.getByRole("button", { name: /Review partial deliveries/ }).click();
+  await expect(page.getByRole("status")).toContainText("Delivery partial");
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await page.getByRole("button", { name: /East hall/ }).click();
+  await expect(page.getByLabel("Vehicle")).toHaveValue("truck-1");
+  await page.getByLabel("Vehicle").selectOption("truck-2");
+  await expect(page.getByLabel("Vehicle")).toHaveValue("truck-2");
+  await expect(
+    page.getByText(/Vehicle capacity is 20 kits short/),
+  ).toBeVisible();
+});
+
+test("compare fleet policies on the same revision and jump directly to an earlier access observation", async ({
+  page,
+}) => {
+  await page.route("**/v1/access", (route) =>
+    route.fulfill({
+      json: { version: 2, access: {}, inspections: [], layer: null },
+    }),
+  );
+  const plan = {
+    version: 2,
+    assignments: [],
+    unallocated: {},
+    status: "optimal",
+    unmet_urgent_kits: 0,
+    travel_minutes: 25,
+  };
+  await page.route("**/v1/fleet", (route) => route.fulfill({ json: plan }));
+  let stale = true;
+  await page.route("**/v1/fleet?baseline=true", (route) =>
+    route.fulfill({
+      json: {
+        ...plan,
+        version: stale ? 3 : 2,
+        unmet_urgent_kits: 80,
+        travel_minutes: 12,
+      },
+    }),
+  );
+  await page.route("**/v1/replay?version=1", (route) =>
+    route.fulfill({ json: { ...district, version: 1 } }),
+  );
+  await page.route("**/v1/replay/access?*", (route) => {
+    const version = Number(
+      new URL(route.request().url()).searchParams.get("version"),
+    );
+    return route.fulfill({
+      json: {
+        version,
+        simulated: true,
+        history: [1, 2]
+          .slice(0, version)
+          .map((v) => ({
+            version: v,
+            clock: district.clock,
+            from_depot: 130,
+            to_depot: 0,
+            from_hospital: 0,
+            to_hospital: v * 50,
+            received: 0,
+            water_kits: 120,
+            layer_available: false,
+          })),
+      },
+    });
+  });
+  await open(page);
+  await page.getByRole("button", { name: "Analysis", exact: true }).click();
+  const compare = page.getByRole("button", {
+    name: "Compare with nearest feasible",
+  });
+  await compare.click();
+  await expect(page.getByRole("alert")).toContainText("district changed");
+  stale = false;
+  await compare.click();
+  await expect(
+    page.getByRole("table", { name: "Fleet strategy comparison" }),
+  ).toContainText("80");
+  await page
+    .getByRole("button", { name: /Replay revision 1 · 50 people/ })
+    .click();
+  await expect(page.getByText(/Simulated revision 1 ·/)).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /Replay revision 1 ·/ }),
+  ).toHaveCount(0);
+});

@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { api, type District } from "./district";
 import AccessHistory, { type History } from "./AccessHistory";
 
+import "./operations.css";
+
 type Access = {
   version: number;
   access: Record<string, { people: number }>;
@@ -17,6 +19,8 @@ type Access = {
 type Fleet = {
   version: number;
   status: string;
+  unmet_urgent_kits: number;
+  travel_minutes: number;
   assignments: { request_id: string; truck_id: string; minutes: number }[];
   unallocated: Record<string, { kits: number; reason: string }>;
 };
@@ -30,6 +34,10 @@ export default function AnalysisView({
 }) {
   const [access, setAccess] = useState<Access>();
   const [fleet, setFleet] = useState<Fleet>();
+  const [baseline, setBaseline] = useState<Fleet>();
+  const [comparing, setComparing] = useState(false);
+  const [compareError, setCompareError] = useState("");
+  const [revision, setRevision] = useState("1");
   const [replay, setReplay] = useState<District>();
   const [history, setHistory] = useState<History>();
   const [error, setError] = useState("");
@@ -73,8 +81,45 @@ export default function AnalysisView({
       live = false;
     };
   }, [token, district.version, attempt]);
+  async function viewRevision(version: number) {
+    setRevision(String(version));
+    const request = ++replayRequest.current;
+    setLoadingReplay(true);
+    setReplayError("");
+    try {
+      const result = await api<District>(token, "replay?version=" + version);
+      if (request === replayRequest.current) {
+        if (result.version !== version || result.simulated !== true)
+          throw Error();
+        setReplay(result);
+      }
+    } catch {
+      if (request === replayRequest.current)
+        setReplayError("Replay unavailable for this revision.");
+    } finally {
+      if (request === replayRequest.current) setLoadingReplay(false);
+    }
+  }
+  async function compareFleet() {
+    setComparing(true);
+    setCompareError("");
+    try {
+      const proposal = await api<Fleet>(token, "fleet?baseline=true");
+      if (proposal.version !== district.version) {
+        setCompareError(
+          "The district changed. Refresh the request desk before comparing.",
+        );
+        return;
+      }
+      setBaseline(proposal);
+    } catch {
+      setCompareError("Fleet comparison unavailable. Try again.");
+    } finally {
+      setComparing(false);
+    }
+  }
   return (
-    <section className="info">
+    <section className="info ops-analysis">
       <h1>Access and fleet analysis</h1>
       <button
         disabled={
@@ -98,6 +143,7 @@ export default function AnalysisView({
                       clock: district.clock,
                       access,
                       fleet,
+                      nearest_feasible: baseline,
                     },
                     history,
                     replay: replay && {
@@ -196,32 +242,47 @@ export default function AnalysisView({
               </li>
             ))}
           </ul>
+          {baseline ? (
+            <div className="ops-comparison">
+              <table aria-label="Fleet strategy comparison">
+                <thead>
+                  <tr>
+                    <th>Strategy</th>
+                    <th>Assigned requests</th>
+                    <th>Urgent kits unmet</th>
+                    <th>Travel minutes</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[fleet, baseline].map((plan, index) => (
+                    <tr key={index}>
+                      <th scope="row">
+                        {index === 0 ? "Current proposal" : "Nearest feasible"}
+                      </th>
+                      <td>{plan.assignments.length}</td>
+                      <td>{plan.unmet_urgent_kits}</td>
+                      <td>{plan.travel_minutes}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p>
+                Both strategies use revision {district.version}. Comparing
+                leaves stock and truck assignments unchanged.
+              </p>
+            </div>
+          ) : (
+            <button disabled={comparing || !!error} onClick={compareFleet}>
+              {comparing ? "Comparing…" : "Compare with nearest feasible"}
+            </button>
+          )}
+          {compareError && <p role="alert">{compareError}</p>}
           <h2>Replay</h2>
           <form
-            onSubmit={async (event) => {
+            className="ops-replay"
+            onSubmit={(event) => {
               event.preventDefault();
-              const version = Number(
-                new FormData(event.currentTarget).get("revision"),
-              );
-              const request = ++replayRequest.current;
-              setLoadingReplay(true);
-              setReplayError("");
-              try {
-                const result = await api<District>(
-                  token,
-                  "replay?version=" + version,
-                );
-                if (request === replayRequest.current) {
-                  if (result.version !== version || result.simulated !== true)
-                    throw Error();
-                  setReplay(result);
-                }
-              } catch {
-                if (request === replayRequest.current)
-                  setReplayError("Replay unavailable for this revision.");
-              } finally {
-                if (request === replayRequest.current) setLoadingReplay(false);
-              }
+              void viewRevision(Number(revision));
             }}
           >
             <label>
@@ -232,7 +293,8 @@ export default function AnalysisView({
                 required
                 min={1}
                 max={district.version}
-                defaultValue={1}
+                value={revision}
+                onChange={(e) => setRevision(e.target.value)}
               />
             </label>
             <button>View revision</button>
@@ -257,6 +319,7 @@ export default function AnalysisView({
             token={token}
             version={replay?.version ?? district.version}
             onHistory={setHistory}
+            onReplay={viewRevision}
           />
           {replay && (
             <p>

@@ -49,9 +49,11 @@ export default function AccessHistory({
   token,
   version,
   onHistory,
+  onReplay,
 }: {
   token: string;
   version: number;
+  onReplay: (version: number) => void;
   onHistory: (history: History | undefined) => void;
 }) {
   const [result, setResult] = useState<History>();
@@ -77,6 +79,10 @@ export default function AccessHistory({
     };
   }, [token, version, onHistory, attempt]);
 
+  const peak = Math.max(
+    1,
+    ...(result?.history.map((row) => row.to_hospital) ?? []),
+  );
   const first = result?.history[0];
   const last = result?.history.at(-1);
   const delta = (value: number) => (value > 0 ? "+" + value : String(value));
@@ -128,6 +134,41 @@ export default function AccessHistory({
                 </div>
               </dl>
             </div>
+          )}
+          {first && last && first.version !== last.version && (
+            <figure className="ops-trend">
+              <figcaption>
+                People reaching hospital · Select a revision to replay
+              </figcaption>
+              <div className="ops-bars">
+                {result.history.map((row) => (
+                  <button
+                    key={row.version}
+                    type="button"
+                    onClick={() => onReplay(row.version)}
+                    aria-label={
+                      "Replay revision " +
+                      row.version +
+                      " · " +
+                      row.to_hospital +
+                      " people reaching hospital"
+                    }
+                    title={
+                      "Revision " +
+                      row.version +
+                      " · " +
+                      row.to_hospital +
+                      " people"
+                    }
+                  >
+                    <span
+                      style={{ height: (row.to_hospital / peak) * 100 + "%" }}
+                    />
+                    <b>{row.version}</b>
+                  </button>
+                ))}
+              </div>
+            </figure>
           )}
           <button onClick={() => exportHistory(result)}>
             Download history CSV

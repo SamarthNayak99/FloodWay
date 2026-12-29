@@ -1,6 +1,23 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, getDistrict, type District, type Route } from "./district";
 
+import "./operations.css";
+
+function bestFit(district: District, kits: number) {
+  const busy = new Set(
+    Object.values(district.reservations).map((item) => item.truck_id),
+  );
+  return district.vehicles
+    .filter(
+      (vehicle) =>
+        vehicle.location === "depot" &&
+        !busy.has(vehicle.id) &&
+        (!("available" in vehicle) || vehicle.available !== false) &&
+        vehicle.capacity >= kits,
+    )
+    .sort((a, b) => a.capacity - b.capacity || a.id.localeCompare(b.id))[0];
+}
+
 type Audit = {
   reason: string;
   version: number;
@@ -21,7 +38,7 @@ export default function Desk({
   const [rid, choose] = useState(d.requests[0]?.id ?? "");
   const [search, setSearch] = useState("");
   const [state, setState] = useState("");
-  const [truck, pick] = useState(d.vehicles[0]?.id ?? "");
+  const [truck, pick] = useState("");
   const [role, setRole] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -33,9 +50,15 @@ export default function Desk({
   const [retry, reload] = useState(0);
   const delivery = d.deliveries[rid];
   const request = d.requests.find((r) => r.id === rid);
-  const vehicle = d.vehicles.find(
-    (t) => t.id === (d.reservations[rid]?.truck_id ?? truck),
-  );
+  const suggested =
+    request && delivery?.state === "requested"
+      ? bestFit(d, request.kits)
+      : undefined;
+  const selectedTruck =
+    d.reservations[rid]?.truck_id ??
+    (truck || delivery?.truck_id || suggested?.id);
+  const vehicle =
+    d.vehicles.find((t) => t.id === selectedTruck) ?? d.vehicles[0];
   const source = vehicle?.location;
   const target = request?.destination;
   const query = new URLSearchParams({
@@ -59,6 +82,30 @@ export default function Desk({
           .includes(search.trim().toLowerCase()),
     )
     .sort((a, b) => a.priority - b.priority);
+  const pending = d.requests.filter(
+    (item) => !["received", "cancelled"].includes(d.deliveries[item.id].state),
+  );
+  const due = pending.reduce(
+    (sum, item) =>
+      sum + Math.max(0, item.kits - d.deliveries[item.id].received),
+    0,
+  );
+  const urgent = pending.filter((item) => item.priority === 1);
+  const holds = pending.filter(
+    (item) => d.deliveries[item.id].state === "held",
+  );
+  const partial = pending.filter(
+    (item) => d.deliveries[item.id].state === "partial",
+  );
+  function triage(filter: string, requests: District["requests"]) {
+    const next = requests.slice().sort((a, b) => a.priority - b.priority)[0];
+    setSearch("");
+    setState(filter);
+    if (next) {
+      choose(next.id);
+      pick("");
+    }
+  }
   const reserved = Object.values(d.reservations).reduce(
     (total, item) => total + item.kits,
     0,
@@ -118,6 +165,7 @@ export default function Desk({
         setSearch("");
         setState("");
         choose(command.request_id);
+        pick("");
       }
       reload((count) => count + 1);
     } catch (err) {
@@ -156,6 +204,38 @@ export default function Desk({
         </button>
       </div>
       {error && <p role="alert">{error}</p>}
+      {coordinator && (
+        <div
+          className="ops-workload"
+          aria-label="Delivery backlog"
+          role="group"
+        >
+          <div>
+            <span>Outstanding demand</span>
+            <strong>{due} kits</strong>
+          </div>
+          <div>
+            <span>Open requests</span>
+            <strong>
+              {pending.length} · {urgent.length} urgent
+            </strong>
+          </div>
+          <button
+            disabled={busy || !holds.length}
+            onClick={() => triage("held", holds)}
+          >
+            <span>Review holds</span>
+            <strong>{holds.length}</strong>
+          </button>
+          <button
+            disabled={busy || !partial.length}
+            onClick={() => triage("partial", partial)}
+          >
+            <span>Review partial deliveries</span>
+            <strong>{partial.length}</strong>
+          </button>
+        </div>
+      )}
       {coordinator && (
         <details>
           <summary>New request</summary>
@@ -254,7 +334,7 @@ export default function Desk({
               aria-pressed={r.id === rid}
               onClick={() => {
                 choose(r.id);
-                pick(d.deliveries[r.id].truck_id ?? d.vehicles[0]?.id ?? "");
+                pick("");
               }}
             >
               <strong>
@@ -304,6 +384,17 @@ export default function Desk({
                   delivery.state,
                 ) && (
                   <div className="dispatch-check" aria-live="polite">
+                    {suggested?.id === vehicle.id && !truck && (
+                      <p className="ops-fit">
+                        Smallest available truck that fits ·{" "}
+                        {vehicle.capacity - request.kits} spare kit spaces
+                      </p>
+                    )}
+                    {!suggested && delivery.state === "requested" && (
+                      <strong>
+                        No available truck at the depot fits this request.
+                      </strong>
+                    )}
                     {free !== undefined && (
                       <p>
                         {free} kits available · {reserved} reserved across all
